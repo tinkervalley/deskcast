@@ -24,6 +24,8 @@ pub struct AppPrefs {
     pub added_devices: Vec<AddedDevice>,
     /// If non-empty, show only devices matching these names, identifiers, or addresses.
     pub visible_devices: Vec<String>,
+    /// Per-user hidden device identifiers, independent of the visibility list.
+    pub hidden_devices: Vec<String>,
 }
 
 impl AppPrefs {
@@ -104,6 +106,7 @@ mod tests {
             mirror: MirrorOptions { fps: Some(30), ..MirrorOptions::default() },
             added_devices: Vec::new(),
             visible_devices: vec!["Conference Room".into()],
+            hidden_devices: vec!["room-tv-id".into()],
         };
         prefs.save(&path).unwrap();
         assert_eq!(AppPrefs::load(&path, "IGNORED"), prefs);

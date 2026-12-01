@@ -5,20 +5,22 @@ DeskCast sends a Windows screen or media to AirPlay devices from the system tray
 ## Send a screen
 
 1. Open DeskCast from the notification area and choose a device under **Send to**.
-2. Select **Mirror screen**, then choose a physical display or add a virtual one.
-3. Start mirroring. Pairing prompts appear when the target requires a code.
+2. Select **Share screen**, then choose **Mirror** to share an existing display or **Extend** to create a second desktop for the TV.
+3. Start sharing. Pairing prompts appear when the target requires a code.
 
 ## Add a virtual display
 
-DeskCast uses [SudoVDA](https://github.com/SudoMaker/SudoVDA) and the [sunshine-vdisplay helper](https://github.com/Zayrick/sunshine-vdisplay/tree/4fccddb0bb837e095e0b804031fb351b857708fa) for Windows virtual monitors. Install the driver through your approved Windows driver deployment process. Build the helper from the linked revision and place `vdisplay.exe` next to `deskcast.exe`. The app installer does not install the driver or helper.
+The Windows installer bundles the code-signed x64 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23). It verifies the driver catalog and installs through Windows Plug and Play without adding certificates to Windows trust stores. If Windows requests a restart, finish the restart before using Extend.
 
-In the **Mirror screen** sheet, enter Width and Height and select **Add virtual display**. The default is **1920 × 1080** at 60 Hz. DeskCast selects the new display once Windows makes it available for capture. Drag a window onto the virtual desktop and start mirroring to show it on the TV. Stop mirroring before removing the display or creating one at a different resolution.
+**Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. The display driver can also be used by other apps and remains installed after removing DeskCast.
 
 Virtual display support needs a Windows and Apple TV pilot before workstation deployment. Check that Windows uses the new display as an extension, the TV shows that display only, a custom resolution such as 1600 × 900 works, and the display disappears after removal or exit.
 
 ## Show only selected devices
 
 Open **Settings → Visible devices** and enter one device name or address per line. Matches are exact and case-insensitive. A blank list shows every device.
+
+Right-click a device and choose **Hide device** to hide it for your profile. Choose **More → Show hidden devices** to see hidden devices and right-click them to unhide them. The configured visibility list still applies.
 
 To provision this setting, set the top-level `visible_devices` array in each user's `%APPDATA%\com.tinkervalley.deskcast\settings.json`. Device identifiers also work.
 
@@ -39,7 +41,7 @@ Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, and MSYS2 UCRT64. D
 1. Run `npm ci` from the repository root. Create `sender/.venv` with Python, install `sender/requirements-bootstrap.txt`, `sender/requirements.txt`, and `sender/requirements-build.txt` into it, then run `npm run build-sender`.
 2. Create `engine/runtime/bin` and build the mirror sender with `go build -trimpath -o engine/runtime/bin/open-airplay-sender.exe ./cmd/open-airplay`.
 3. From MSYS2 UCRT64, run `bash engine/stage-mirror-sender.sh` to stage FFmpeg and its dependencies.
-4. Run `npm run build` from a Windows terminal. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis`.
+4. In PowerShell, run `./engine/stage-virtual-display.ps1` to stage the signed driver, then run `npm run build`. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis`.
 
 ## Credits and license
 

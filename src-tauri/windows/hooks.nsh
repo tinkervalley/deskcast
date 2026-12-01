@@ -61,12 +61,29 @@ Var OapUpgrade
   nsExec::Exec 'netsh advfirewall firewall add rule name="${OAP_FW_SENDER_RULE}" dir=in action=allow program="$INSTDIR\engine\bin\open-airplay-sender.exe" enable=yes profile=any'
   Pop $0
   DetailPrint "Firewall rule for the mirror sender: netsh exit code $0"
+  ${If} ${FileExists} "$INSTDIR\engine\virtual-display\MttVDD.inf"
+    nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\install-virtual-display.ps1" -PackageDirectory "$INSTDIR\engine\virtual-display"`
+    Pop $0
+    Pop $1
+    DetailPrint "Virtual display driver: $1"
+    FileOpen $2 "$INSTDIR\virtual-display-install.log" w
+    FileWrite $2 "$1$\r$\n"
+    FileClose $2
+    ${If} $0 == 3010
+      SetRebootFlag true
+      SetErrorLevel 3010
+    ${ElseIf} $0 != 0
+      SetErrorLevel 1
+      MessageBox MB_ICONEXCLAMATION|MB_OK "DeskCast installed, but Windows could not install its virtual display driver. Open the installer details for the error.$\r$\n$1" /SD IDOK
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
   ; Stop this install's app and sidecars so their files can be removed.
   nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process deskcast,open-airplay-sender,ffmpeg,oap-sender -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\*' } | Stop-Process -Force"`
   Pop $0
+  Delete "$INSTDIR\virtual-display-install.log"
   nsExec::Exec 'netsh advfirewall firewall delete rule name="${OAP_FW_SENDER_RULE}"'
   Pop $0
   ; The uninstaller's "Also delete my settings and saved pairings" box (Tauri's delete-app-data box, worded in

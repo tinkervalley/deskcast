@@ -59,6 +59,7 @@
     <header class="oai-popover-head" id="panel-head">
       <svg class="oai-app-icon"><use href="#i-app"/></svg>
       <div class="oai-tt"><div class="oai-t">DeskCast</div></div>
+      <button class="oai-icon-btn more-button" type="button" popovertarget="more-menu" aria-label="More" title="More"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1" fill="currentColor"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="12.5" cy="8" r="1" fill="currentColor"/></svg></button>
     </header>
     <!-- Sub-pages (settings, a device) swap the home header for this one: back, an icon, a title over a subtitle. -->
     <header class="oai-popover-head is-sub" id="panel-subhead" hidden>
@@ -70,7 +71,7 @@
     <header class="oai-popover-head is-sub" id="send-head" hidden></header>
     <div class="oai-popover-body" id="pop-body">
       <div id="pop-content">
-        <div class="pop-page" id="page-home"><div id="r-devices"></div></div>
+        <div class="pop-page" id="page-home"><div id="r-devices"></div><div class="inline-error" id="device-menu-error" role="alert"></div></div>
 
         <div class="pop-page" id="page-settings" hidden>
           <label class="oai-list-row"><span class="oai-grow"><span>Start at login</span><small class="oai-sub" style="display:block">Open quietly in the tray when you sign in</small></span><input type="checkbox" class="oai-switch" id="start-at-login" data-pref="startAtLogin"></label>
@@ -105,6 +106,12 @@
       <button class="oai-ghost" data-action="settings"><svg><use href="#i-gear"/></svg>Settings</button>
     </footer>
   </section>
+  <div popover class="device-popover" id="more-menu">
+    <button type="button" class="oai-btn" data-action="toggle-hidden">Show hidden devices</button>
+  </div>
+  <div popover class="device-popover" id="device-menu">
+    <button type="button" class="oai-btn" data-action="hide-device">Hide device</button>
+  </div>
 
   <script src="prefs.js"></script>
   <script src="add-device.js"></script>

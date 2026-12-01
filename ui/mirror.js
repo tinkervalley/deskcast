@@ -18,7 +18,8 @@ window.OapMirror = (() => {
     ticked: [],          // TV addresses ticked in the sheet
     displays: [],        // this PC's displays; the picker shows with two or more
     display: null,       // the chosen display's index
-    virtualDisplay: { available: false, name: null },
+    virtualDisplay: { available: false, name: null, resolutions: [] },
+    mode: "mirror",
     busy: new Set(),     // "start", "stop", "code"
     error: null,         // a failed command, in plain words
     codeKey: null,       // which prompt the code boxes belong to, so a new prompt starts empty
@@ -35,13 +36,19 @@ window.OapMirror = (() => {
       state.ticked = state.ticked.includes(ip) ? state.ticked.filter((t) => t !== ip) : [...state.ticked, ip];
     },
     async start(targets) {
-      const selected = state.displays.find((display) => display.index === state.display);
-      const virtualSource = !!state.virtualDisplay.name && selected?.name === state.virtualDisplay.name;
+      if (state.mode === "extend" && !state.virtualDisplay.name) {
+        const [width, height] = MirrorAdvanced.resolution();
+        const display = await invoke("create_virtual_display", { width, height });
+        state.virtualDisplay.name = display.name;
+        state.display = display.index;
+        await loadDisplays(display.name);
+      }
       for (const d of targets) {
-        await invoke("mirror_start", { target: d.ip, port: d.port ?? null, name: d.name, display: state.displays.length > 1 ? state.display : null, virtualSource });
+        await invoke("mirror_start", { target: d.ip, port: d.port ?? null, name: d.name,
+          display: state.display, virtualSource: state.mode === "extend" });
       }
     },
-    remove: (target) => invoke("mirror_stop", { target: target ?? null }),
+    remove: async (target) => { await invoke("mirror_stop", { target: target ?? null }); await loadDisplays(); },
     stopAll: () => invoke("mirror_stop", { target: null }),
     sendCode: (target, code) => invoke("mirror_code", { target: target ?? null, code }),
   };
@@ -71,7 +78,7 @@ window.OapMirror = (() => {
     if (s && s.phase === "mirroring") small = `<span class="m-tile-live"><span class="m-pulse"></span>Mirroring · ${clock(s.since_ms)}</span>`;
     else if (s && s.phase === "connecting") small = "Connecting…";
     else if (s && s.phase === "code") small = "Enter the code";
-    return `<button class="oai-tile is-primary" data-action="mirror"><span class="oai-ti">${use("i-mirror")}</span><span><b>Mirror screen</b><small>${small}</small></span></button>`;
+    return `<button class="oai-tile is-primary" data-action="mirror"><span class="oai-ti">${use("i-mirror")}</span><span><b>Share screen</b><small>${small}</small></span></button>`;
   }
 
   // ---------- the sheet ----------
@@ -108,15 +115,8 @@ window.OapMirror = (() => {
         <div data-m="sect"></div>
         <div class="m-rows" data-m="rows" data-slot="mirror-targets"></div>
         <div data-slot="mirror-add"></div>
+        <div data-m="display-mode"></div>
         <div data-m="displays"></div>
-        <form class="m-virtual" data-m-virtual hidden>
-          <div class="m-virtual-size">
-            <label>Width <input class="oai-input" name="width" type="number" min="640" max="7680" step="2" required value="1920"></label>
-            <label>Height <input class="oai-input" name="height" type="number" min="480" max="4320" step="2" required value="1080"></label>
-          </div>
-          <button class="oai-btn" type="submit">Add virtual display</button>
-          <button class="oai-btn" type="button" data-mirror="remove-display" hidden>Remove virtual display</button>
-        </form>
         <div data-slot="mirror-advanced"></div>
         <div data-m="note"></div>
         <div class="m-code" data-m-code hidden>
@@ -139,17 +139,6 @@ window.OapMirror = (() => {
       </div>`;
     root = container;
     root.addEventListener("click", onClick);
-    root.querySelector("[data-m-virtual]").addEventListener("submit", (e) => {
-      e.preventDefault();
-      const { width, height } = e.currentTarget.elements;
-      act("display", async () => {
-        const display = await invoke("create_virtual_display", { width: width.valueAsNumber, height: height.valueAsNumber });
-        state.display = display.index;
-        state.virtualDisplay.name = display.name;
-        state.displays = [...state.displays.filter((d) => d.index !== display.index), display];
-        await loadDisplays(display.name);
-      });
-    });
     const digits = [...root.querySelectorAll(".m-digit")];
     digits.forEach((el, i) => {
       el.addEventListener("input", () => {
@@ -180,7 +169,10 @@ window.OapMirror = (() => {
     state.error = null;
     state.adding = false;
     state.from = device && device.address ? device.address : null;
-    if (!sending()) state.ticked = state.from ? [state.from] : [];
+    if (!sending()) {
+      state.mode = "mirror";
+      state.ticked = state.from ? [state.from] : [];
+    }
     loadDisplays();
     // Asking what the sender can do starts it, so Advanced asks only once the sheet opens.
     if (window.MirrorAdvanced) MirrorAdvanced.loadCapabilities();
@@ -244,21 +236,22 @@ window.OapMirror = (() => {
     region("sect", m.mode === "pick" ? '<div class="m-sect">Mirror to</div>' : "");
     region("rows", code ? "" : m.rows.map((r) => rowHtml(r, m.mode)).join(""));
 
-    const showDisplays = m.mode === "pick" && state.displays.length > 1;
-    region("displays", showDisplays ? `<div class="m-sect">Display</div><div class="m-displays">${state.displays.map((d, i) => `<button class="m-disp ${d.index === state.display ? "on" : ""}" data-mirror="display" data-index="${d.index}" aria-pressed="${d.index === state.display}"><span class="scr">${d.name === state.virtualDisplay.name ? "Virtual" : i + 1}</span>${d.width}×${d.height}</button>`).join("")}</div>` : "");
-    const virtualForm = root.querySelector("[data-m-virtual]");
-    const hasVirtualDisplay = !!state.virtualDisplay.name;
-    const displayBusy = state.busy.has("display");
-    virtualForm.hidden = m.mode !== "pick" || !state.virtualDisplay.available;
-    virtualForm.querySelector(".m-virtual-size").hidden = hasVirtualDisplay;
-    const addVirtual = virtualForm.querySelector('[type="submit"]');
-    addVirtual.hidden = hasVirtualDisplay;
-    addVirtual.textContent = displayBusy ? "Adding virtual display…" : "Add virtual display";
-    const removeVirtual = virtualForm.querySelector('[data-mirror="remove-display"]');
-    removeVirtual.hidden = !hasVirtualDisplay;
-    removeVirtual.textContent = displayBusy ? "Removing virtual display…" : "Remove virtual display";
-    for (const field of virtualForm.elements) field.disabled = displayBusy || state.busy.has("start");
-    root.querySelector('[data-slot="mirror-advanced"]').hidden = m.mode !== "pick";
+    const pickSource = m.mode === "pick";
+    const busy = state.busy.has("start");
+    const showDisplays = pickSource && state.mode === "mirror" && state.displays.length > 1;
+    region("display-mode", pickSource ? '<div class="m-displays" role="group" aria-label="Screen sharing mode">' +
+      ["mirror", "extend"].map((mode) => '<button type="button" class="oai-btn" data-mirror="mode" data-mode="' + mode +
+        '" aria-pressed="' + (state.mode === mode) + '"' + (busy || (mode === "extend" && !state.virtualDisplay.available) ? ' disabled' : '') +
+        (mode === "extend" && !state.virtualDisplay.available ? ' title="The virtual display driver is unavailable"' : '') +
+        '>' + (mode === "mirror" ? "Mirror" : "Extend") + '</button>').join("") + "</div>" : "");
+    const physical = state.displays.filter((display) => display.name !== state.virtualDisplay.name);
+    region("displays", showDisplays && physical.length > 1 ? '<div class="m-sect">Display</div><div class="m-displays">' +
+      physical.map((d, i) => '<button class="m-disp ' + (d.index === state.display ? "on" : "") +
+        '" data-mirror="display" data-index="' + d.index + '" aria-pressed="' + (d.index === state.display) +
+        '"><span class="scr">' + (i + 1) + '</span>' + d.width + '×' + d.height + '</button>').join("") +
+      "</div>" : "");
+    root.querySelector('[data-slot="mirror-advanced"]').hidden = !pickSource;
+    MirrorAdvanced.setExtension(pickSource && state.mode === "extend" ? state.virtualDisplay.resolutions || [] : []);
     const add = root.querySelector('[data-slot="mirror-add"]');
     add.hidden = m.mode !== "live";
     if (m.mode !== "live") state.adding = false;
@@ -267,7 +260,7 @@ window.OapMirror = (() => {
     let button = "";
     if (m.mode === "pick") {
       const busy = state.busy.has("start");
-      button = `<button class="oai-btn is-primary m-big ${busy ? "is-busy" : ""}" data-mirror="start" ${m.button.disabled || busy || displayBusy ? "disabled" : ""}>${esc(m.button.label)}</button>`;
+      button = `<button class="oai-btn is-primary m-big ${busy ? "is-busy" : ""}" data-mirror="start" ${m.button.disabled || busy ? "disabled" : ""}>${esc(state.mode === "extend" ? m.button.label.replace(/^Mirror/, "Extend") : m.button.label)}</button>`;
     } else if (m.mode === "live") {
       const busy = state.busy.has("stop");
       button = `<button class="oai-btn is-danger m-wide ${busy ? "is-busy" : ""}" data-mirror="stop-all" ${busy ? "disabled" : ""}>${esc(m.button.label)}</button>`;
@@ -362,13 +355,12 @@ window.OapMirror = (() => {
       case "display":
         state.display = Number(el.dataset.index);
         return host.changed();
-      case "remove-display":
-        return act("display", async () => {
-          await invoke("remove_virtual_display");
-          state.displays = state.displays.filter((d) => d.name !== state.virtualDisplay.name);
-          state.virtualDisplay.name = null;
-          await loadDisplays();
-        });
+      case "mode":
+        state.mode = el.dataset.mode;
+        if (state.mode === "mirror") {
+          state.display = (state.displays.find((display) => display.primary) || state.displays[0])?.index ?? null;
+        }
+        return host.changed();
       case "start": {
         const chosen = offered().filter((d) => state.ticked.includes(d.ip));
         // A TV that failed and has left the device list can still be retried from its row.
@@ -394,7 +386,7 @@ window.OapMirror = (() => {
       case "stop-all": {
         // Back in the sheet, the TVs that were mirroring stay ticked, so the main button is the retry.
         const was = targets().filter((s) => SENDING.has(s.phase)).map((s) => s.target);
-        return act("stop", async () => { await actions.stopAll(); state.ticked = was; });
+        return act("stop", async () => { await actions.stopAll(); state.ticked = was; await loadDisplays(); });
       }
       case "cancel-code": {
         const m = model();

@@ -112,6 +112,17 @@ impl AppState {
         }
         prefs.clone()
     }
+
+    fn save_prefs(&self, change: impl FnOnce(&mut AppPrefs)) -> Result<AppPrefs, String> {
+        let mut prefs = self.prefs.lock().unwrap();
+        let mut updated = prefs.clone();
+        change(&mut updated);
+        let path = self.prefs_path.lock().unwrap();
+        let path = path.as_ref().ok_or("The settings folder is unavailable.")?;
+        updated.save(path).map_err(|err| format!("Could not save settings: {err}"))?;
+        *prefs = updated;
+        Ok(prefs.clone())
+    }
 }
 
 fn repo_root() -> PathBuf {
@@ -195,16 +206,23 @@ fn set_prefs(app: AppHandle, start_at_login: bool) -> Result<AppPrefs, String> {
 
 #[tauri::command]
 fn set_visible_devices(app: AppHandle, devices: Vec<String>) -> Result<Vec<String>, String> {
-    let state = app.state::<AppState>();
-    let mut prefs = state.prefs.lock().unwrap();
-    let mut updated = prefs.clone();
-    updated.visible_devices = devices.into_iter().map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty()).collect();
-    let path = state.prefs_path.lock().unwrap();
-    let path = path.as_ref().ok_or("The settings folder is unavailable.")?;
-    updated.save(path).map_err(|err| format!("Could not save visible devices: {err}"))?;
-    *prefs = updated;
-    Ok(prefs.visible_devices.clone())
+    Ok(app.state::<AppState>().save_prefs(|prefs| {
+        prefs.visible_devices = devices.into_iter().map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty()).collect();
+    })?.visible_devices)
+}
+
+#[tauri::command]
+fn set_device_hidden(app: AppHandle, identifier: String, hidden: bool) -> Result<Vec<String>, String> {
+    if identifier.trim().is_empty() {
+        return Err("The device identifier is missing.".into());
+    }
+    Ok(app.state::<AppState>().save_prefs(|prefs| {
+        prefs.hidden_devices.retain(|id| id != &identifier);
+        if hidden {
+            prefs.hidden_devices.push(identifier);
+        }
+    })?.hidden_devices)
 }
 
 /// Saves the Advanced choices in the Mirror sheet: the defaults for every mirror.
@@ -600,7 +618,21 @@ async fn mirror_code(app: AppHandle, target: Option<String>, code: String) -> Re
 /// Removes the TV at `target` from the mirror, or without `target`, stops all.
 #[tauri::command]
 async fn mirror_stop(app: AppHandle, target: Option<String>) -> Result<mirror::MirrorSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(move || the_mirror(&app)?.stop(target.as_deref())).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || stop_mirror(&app, target.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+fn stop_mirror(app: &AppHandle, target: Option<&str>) -> Result<mirror::MirrorSnapshot, String> {
+    #[cfg(windows)]
+    let mut current = app.state::<AppState>().inner().virtual_display.lock().unwrap();
+    let snapshot = the_mirror(app)?.stop(target)?;
+    #[cfg(windows)]
+    if !snapshot.is_sending() {
+        if let Some(display) = current.as_mut() {
+            display.remove()?;
+        }
+        *current = None;
+    }
+    Ok(snapshot)
 }
 
 /// This PC's displays, for the picker shown when there is more than one.
@@ -609,27 +641,21 @@ async fn mirror_displays(app: AppHandle) -> Result<Vec<mirror::Display>, String>
     tauri::async_runtime::spawn_blocking(move || the_mirror(&app)?.displays(&mirror_sender(&app))).await.map_err(|e| e.to_string())?
 }
 
-#[cfg(windows)]
-fn virtual_display_helper(app: &AppHandle) -> Option<PathBuf> {
-    let helper = app.path().resource_dir().ok()?.join("vdisplay.exe");
-    helper.is_file().then_some(helper)
-}
-
 #[tauri::command]
 async fn virtual_display_status(app: AppHandle) -> Result<virtual_display::Status, String> {
     #[cfg(windows)]
     {
         tauri::async_runtime::spawn_blocking(move || {
             let state = app.state::<AppState>();
-            let mut current = state.virtual_display.lock().unwrap();
-            let name = current.as_mut().and_then(|display| display.active().then(|| display.name.clone()));
-            virtual_display::Status { available: virtual_display_helper(&app).is_some(), name }
+            let current = state.virtual_display.lock().unwrap();
+            let name = current.as_ref().and_then(|display| display.active().then(|| display.name.clone()));
+            virtual_display::Status { available: virtual_display::windows::available(), name, resolutions: virtual_display::RESOLUTIONS.to_vec() }
         }).await.map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
         let _ = app;
-        Ok(virtual_display::Status::default())
+        Ok(virtual_display::Status { resolutions: virtual_display::RESOLUTIONS.to_vec(), ..Default::default() })
     }
 }
 
@@ -638,13 +664,12 @@ async fn create_virtual_display(app: AppHandle, width: u32, height: u32) -> Resu
     #[cfg(windows)]
     {
         tauri::async_runtime::spawn_blocking(move || {
-            if !(640..=7680).contains(&width) || !(480..=4320).contains(&height) || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
-                return Err("Use even dimensions from 640×480 to 7680×4320.".into());
+            if !virtual_display::RESOLUTIONS.contains(&(width, height)) {
+                return Err("Choose a supported virtual display resolution.".into());
             }
-            let helper = virtual_display_helper(&app).ok_or("The virtual display helper is missing.")?;
             let state = app.state::<AppState>();
             let mut current = state.virtual_display.lock().unwrap();
-            if current.as_mut().is_some_and(|display| display.active()) {
+            if current.as_ref().is_some_and(|display| display.active()) {
                 return Err("Remove the current virtual display before creating another one.".into());
             }
             let mirror = the_mirror(&app)?;
@@ -652,15 +677,13 @@ async fn create_virtual_display(app: AppHandle, width: u32, height: u32) -> Resu
                 return Err("Stop mirroring before adding a virtual display.".into());
             }
             let sender = mirror_sender(&app);
-            let before = mirror.displays(&sender)?;
-            let mut virtual_display = virtual_display::windows::Display::create(&helper, width, height)?;
+            let mut virtual_display = virtual_display::windows::Display::create(width, height)?;
             let deadline = std::time::Instant::now() + Duration::from_secs(3);
             while std::time::Instant::now() < deadline {
                 if let Ok(displays) = mirror.displays(&sender) {
                     if let Some(display) = displays.into_iter().find(|display| {
                         display.name.eq_ignore_ascii_case(&virtual_display.name) && !display.primary
                             && display.width == width && display.height == height
-                            && !before.iter().any(|old| old.name.eq_ignore_ascii_case(&display.name))
                     }) {
                         *current = Some(virtual_display);
                         return Ok(display);
@@ -885,6 +908,10 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![launch::AUTOSTART_ARG])))
         .manage(AppState::default())
         .setup(|app| {
+            #[cfg(windows)]
+            if let Err(error) = virtual_display::windows::park_installed_display() {
+                eprintln!("DeskCast: {error}");
+            }
             // Load saved prefs before anything reads them.
             {
                 let state = app.state::<AppState>();
@@ -957,7 +984,7 @@ pub fn run() {
                         let app = app.clone();
                         std::thread::spawn(move || {
                             // Everything this PC sends: every mirrored TV and every cast.
-                            if let Err(e) = the_mirror(&app).and_then(|m| m.stop(None)) {
+                            if let Err(e) = stop_mirror(&app, None) {
                                 eprintln!("open-airplay: {e}");
                             }
                             if let Err(e) = stop_casting(&app, None) {
@@ -979,7 +1006,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_prefs, set_prefs, set_visible_devices, sender_send, sender_stop, sender_health, sender_pair_begin, sender_pair_code, sender_pair_cancel, panel_fit, panel_hide, panel_visible, mirror_status, mirror_start, mirror_code, mirror_stop, mirror_displays, set_mirror_options, mirror_capabilities, virtual_display_status, create_virtual_display, remove_virtual_display, added_device_check, added_device_save, added_device_remove])
+        .invoke_handler(tauri::generate_handler![get_prefs, set_prefs, set_visible_devices, set_device_hidden, sender_send, sender_stop, sender_health, sender_pair_begin, sender_pair_code, sender_pair_cancel, panel_fit, panel_hide, panel_visible, mirror_status, mirror_start, mirror_code, mirror_stop, mirror_displays, set_mirror_options, mirror_capabilities, virtual_display_status, create_virtual_display, remove_virtual_display, added_device_check, added_device_save, added_device_remove])
         .build(tauri::generate_context!())
         .expect("error while building DeskCast");
 
@@ -990,6 +1017,8 @@ pub fn run() {
             if let Some(mirror) = app.state::<AppState>().mirror.get() {
                 mirror.shutdown();
             }
+            #[cfg(windows)]
+            drop(app.state::<AppState>().virtual_display.lock().unwrap().take());
             app.state::<AppState>().sidecars.shutdown();
         }
     });

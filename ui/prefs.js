@@ -14,11 +14,12 @@
   }
 
   function createPrefs(invoke) {
-    const values = { startAtLogin: false, addedDevices: [], visibleDevices: [] };
+    const values = { startAtLogin: false, addedDevices: [], visibleDevices: [], hiddenDevices: [] };
     const apply = (p) => {
       values.startAtLogin = !!p.start_at_login;
       values.addedDevices = Array.isArray(p.added_devices) ? p.added_devices : [];
       values.visibleDevices = Array.isArray(p.visible_devices) ? p.visible_devices : [];
+      values.hiddenDevices = Array.isArray(p.hidden_devices) ? p.hidden_devices : [];
     };
     return {
       values,

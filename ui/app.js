@@ -36,6 +36,7 @@ const ui = {
   lastScan: 0,              // when the device list was last refreshed (ms)
   panelSeen: false,         // the panel has been shown this run; until then nothing scans
   preferencesReady: false,
+  showHidden: false,
   busy: new Set(),          // actions in flight; only their own controls show busy
   errors: {},               // action -> plain message shown next to its control
   settingsNote: null,       // { ok, text } under the settings form
@@ -54,14 +55,16 @@ const isSpeaker = (d) => deviceIcon(d) === "i-speaker";
 const friendlyType = (d) => (d.model && !/^[A-Za-z]+\d+,\d+$/.test(d.model) && !/unknown/i.test(d.model) ? d.model : deviceKind(d));
 const canCast = (d) => d.services.includes("AirPlay") || d.services.includes("RAOP");
 /** The Send to rows: scanned devices, joined with devices added by address when that code is present. */
-const sendRows = () => OapPrefs.visibleRows(AddDevice.merge(ui.devices, prefs.addedDevices), prefs.visibleDevices);
+const visibleRows = () => OapPrefs.visibleRows(AddDevice.merge(ui.devices, prefs.addedDevices), prefs.visibleDevices);
+const isHidden = (device) => prefs.hiddenDevices.includes(device.identifier);
+const sendRows = () => visibleRows().filter((device) => ui.showHidden || !isHidden(device));
 /** A row's state line: what's being sent to it, else how it was added, else its type. */
 function rowSub(d) {
   const mirror = OapMirror.rowStatus(d.address);
   if (mirror) return { html: mirror.html, cls: mirror.cls };
   const live = OapCast.rowStatus(d.identifier);
   if (live) return { html: live.kind === "busy" ? `<span class="oai-spinner is-small"></span>${esc(live.text)}` : `<span class="oai-dot is-live"></span>${esc(live.text)}`, cls: live.kind === "busy" ? "is-busy" : "is-live" };
-  return { html: esc(d.added ? "Added by address" : friendlyType(d)), cls: "" };
+  return { html: esc(isHidden(d) ? "Hidden" : d.added ? "Added by address" : friendlyType(d)), cls: "" };
 }
 
 // ---------- regions ----------
@@ -77,6 +80,7 @@ function patch(id, html) {
 function devicesEmptyText() {
   if (ui.scanning) return '<span class="oai-spinner is-small"></span>Searching…';
   if (ui.scanError) return esc(ui.scanError);
+  if (!ui.showHidden && visibleRows().some(isHidden)) return "Use More to show hidden devices.";
   if (prefs.visibleDevices.length && ui.scanned) return "No devices match your visibility list.";
   return ui.scanned ? "No AirPlay devices found on this network." : "Looking for Apple TVs and speakers…";
 }
@@ -142,6 +146,7 @@ function render() {
 
   if (ui.page === "home") {
     patch("r-devices", devicesHtml());
+    $("device-menu-error").textContent = ui.errors["hide-device"] || "";
   } else if (ui.page === "settings") {
     const note = ui.settingsNote;
     patch("r-settings-status", note ? `<span class="${note.ok ? "" : "is-bad"}">${esc(note.text)}</span>` : "");
@@ -297,11 +302,40 @@ document.addEventListener("click", (e) => {
     case "settings": return ui.page === "settings" ? goTo("home") : openSettings();
     case "back": return back();
     case "mirror": return openMirror();
+    case "toggle-hidden":
+      ui.showHidden = !ui.showHidden;
+      action.textContent = ui.showHidden ? "Hide hidden devices" : "Show hidden devices";
+      $("more-menu").hidePopover();
+      return render();
+    case "hide-device": {
+      const { identifier } = action.dataset;
+      const hidden = !prefs.hiddenDevices.includes(identifier);
+      $("device-menu").hidePopover();
+      return run("hide-device", async () => {
+        prefs.hiddenDevices = await invoke("set_device_hidden", { identifier, hidden });
+      });
+    }
   }
+});
+
+document.addEventListener("contextmenu", (e) => {
+  const row = e.target.closest("[data-device]");
+  if (!row) return;
+  e.preventDefault();
+  const menu = $("device-menu");
+  const item = menu.querySelector("button");
+  item.dataset.identifier = row.dataset.device;
+  item.textContent = prefs.hiddenDevices.includes(row.dataset.device) ? "Unhide device" : "Hide device";
+  const bounds = row.getBoundingClientRect();
+  menu.showPopover();
+  menu.style.left = Math.max(0, Math.min(e.clientX || bounds.left, innerWidth - menu.offsetWidth)) + "px";
+  menu.style.top = Math.max(0, Math.min(e.clientY || bounds.bottom, innerHeight - menu.offsetHeight)) + "px";
+  item.focus();
 });
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if (document.querySelector(":popover-open")) return;
   if (ui.page !== "home") back();
   else invoke("panel_hide").catch(() => {});
 });

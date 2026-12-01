@@ -16,6 +16,7 @@ pub struct MirrorOptions {
     pub hwaccel: Option<String>,
     pub show_cursor: Option<bool>,
     pub audio: Option<bool>,
+    pub virtual_resolution: Option<String>,
 }
 
 /// What the running sender announced in its `hello` line.
@@ -74,6 +75,7 @@ mod tests {
             hwaccel: Some("none".into()),
             show_cursor: Some(false),
             audio: None,
+            virtual_resolution: Some("1920x1080".into()),
         };
         assert_eq!(
             options.connect_options(NO_AUDIO),

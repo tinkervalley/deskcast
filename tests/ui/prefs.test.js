@@ -46,7 +46,7 @@ test("a remove whose reload works redraws the new list and reports no problem", 
 test("at start, prefs that can't be read keep the defaults; after a change they reject", async () => {
   const store = createPrefs(shell({ prefsFail: true }).invoke);
   await store.load();
-  assert.deepEqual(store.values, { startAtLogin: false, addedDevices: [], visibleDevices: [] });
+  assert.deepEqual(store.values, { startAtLogin: false, addedDevices: [], visibleDevices: [], hiddenDevices: [] });
   await assert.rejects(store.reload(), { message: RELOAD_FAILED });
 });
 

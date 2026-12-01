@@ -61,11 +61,14 @@
 
   /** `ready`: the saved options have loaded; until then the rows can't be changed (a change would
    *  save over the options it hasn't seen). */
-  function html(o, caps, open, error, ready) {
+  function html(o, caps, open, error, ready, extension) {
     const off = ready ? "" : " disabled";
     const head = `<button type="button" class="oai-disclose${open ? " is-open" : ""}" aria-expanded="${open}">${CHEV}<span>Advanced</span><span class="oai-spacer"></span>${!open && allAutomatic(o) ? "<em>Automatic</em>" : ""}</button>`;
     if (!open) return head;
+    const resolution = { field: "virtual_resolution", label: "Extended display resolution",
+      choices: extension.map(([w, h]) => [`${w}x${h}`, `${w} × ${h}`]) };
     return `${head}<div class="oai-group is-flush">
+      ${extension.length ? selectRow(resolution, o.virtual_resolution || "1920x1080", off) : ""}
       ${ROWS.map((r) => selectRow(r, o[r.field], off)).join("")}
       <div class="oai-group-row"><label for="adv-video_codec">Video format<small>The only one on Windows today</small></label><span class="oai-sel is-dim"><select id="adv-video_codec" disabled><option>H.264</option></select>${DOWN}</span></div>
       <div class="oai-group-row"><label for="adv-show_cursor">Show the pointer</label><input type="checkbox" class="oai-switch is-small" id="adv-show_cursor" data-switch="show_cursor"${o.show_cursor !== false ? " checked" : ""}${off}></div>
@@ -77,10 +80,10 @@
    *  loadCapabilities() (when the Mirror sheet opens): asking starts the sender, and a boot launch
    *  must stay idle. A failed ask is tried again on the next call. */
   function create(container, invoke) {
-    const state = { options: {}, caps: { audio: false }, open: false, error: null, ready: false };
+    const state = { options: {}, caps: { audio: false }, open: false, error: null, ready: false, extension: [] };
     let asked = false;
     const render = () => {
-      container.innerHTML = html(state.options, state.caps, state.open, state.error, state.ready);
+      container.innerHTML = html(state.options, state.caps, state.open, state.error, state.ready, state.extension);
     };
     render();
     invoke("get_prefs")
@@ -138,7 +141,13 @@
       }
       save();
     });
-    return { loadCapabilities, sendsSound };
+    function setExtension(resolutions) {
+      if (JSON.stringify(state.extension) === JSON.stringify(resolutions)) return;
+      state.extension = resolutions;
+      render();
+    }
+    const resolution = () => (state.options.virtual_resolution || "1920x1080").split("x").map(Number);
+    return { loadCapabilities, sendsSound, setExtension, resolution };
   }
 
   if (typeof module !== "undefined" && module.exports) module.exports = { createSaver, create };
@@ -151,5 +160,7 @@
   const loadCapabilities = () => current && current.loadCapabilities();
   const sendsSound = () => !!current && current.sendsSound();
 
-  window.MirrorAdvanced = { mount, loadCapabilities, sendsSound };
+  const setExtension = (resolutions) => current?.setExtension(resolutions);
+  const resolution = () => current?.resolution() || [1920, 1080];
+  window.MirrorAdvanced = { mount, loadCapabilities, sendsSound, setExtension, resolution };
 })();
