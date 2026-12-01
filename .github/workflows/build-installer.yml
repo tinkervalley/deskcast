@@ -66,8 +66,26 @@ jobs:
         shell: msys2 {0}
         run: bash engine/stage-mirror-sender.sh
 
+      - name: Stage the signed virtual display driver
+        shell: pwsh
+        run: ./engine/stage-virtual-display.ps1
+
       - name: Build the NSIS installer
         run: npm run build
+
+      - name: Verify the silent installer registers the display driver
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File | Select-Object -First 1
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -notin 0, 3010) {
+            Get-Content "$env:ProgramFiles/DeskCast/virtual-display-install.log" -ErrorAction SilentlyContinue
+            throw "DeskCast setup exited with code $($setup.ExitCode)."
+          }
+          $driver = Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='DISPLAY'" |
+            Where-Object { $_.HardwareID -like '*MttVDD*' -and $_.IsSigned }
+          if (-not $driver) { throw 'The installer did not register a signed MttVDD driver.' }
+          Write-Output "Registered MttVDD driver $($driver.DriverVersion)."
 
       - name: Prepare the installer and checksum
         shell: pwsh
