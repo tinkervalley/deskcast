@@ -19,7 +19,14 @@ pub struct Status {
 pub mod windows {
     use std::ptr::{null, null_mut};
 
-    use windows_sys::Win32::Foundation::POINTL;
+    use windows_sys::Win32::Devices::Display::{
+        DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+        SetDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+        DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS, QDC_VIRTUAL_MODE_AWARE,
+        SDC_APPLY, SDC_SAVE_TO_DATABASE, SDC_USE_SUPPLIED_DISPLAY_CONFIG, SDC_VIRTUAL_MODE_AWARE,
+    };
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, POINTL};
     use windows_sys::Win32::Graphics::Gdi::{
         ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, CDS_NORESET,
         CDS_UPDATEREGISTRY, DEVMODEW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP,
@@ -31,7 +38,7 @@ pub mod windows {
     pub struct Display {
         pub name: String,
         device: [u16; 32],
-        attached: bool,
+        needs_cleanup: bool,
         original_mode: Option<DEVMODEW>,
     }
 
@@ -77,12 +84,12 @@ pub mod windows {
     /// A newly installed driver exposes a monitor immediately. Park only DeskCast's own monitor.
     pub fn park_installed_display() -> Result<(), String> {
         if installed_by_deskcast() {
-            if let Some(device) = virtual_devices().find(|device| {
+            for device in virtual_devices().filter(|device| {
                 device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0
                     && device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE == 0
             }) {
                 let mut display = Display { name: text(&device.DeviceName), device: device.DeviceName,
-                    attached: true, original_mode: None };
+                    needs_cleanup: true, original_mode: None };
                 display.remove()?;
             }
         }
@@ -113,6 +120,83 @@ pub mod windows {
         Ok(())
     }
 
+    fn is_attached(device: &[u16; 32]) -> bool {
+        devices().any(|output| output.DeviceName == *device
+            && output.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0)
+    }
+
+    fn detach(device: &[u16; 32]) -> Result<(), String> {
+        let mode = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            dmFields: DM_POSITION,
+            ..Default::default()
+        };
+        if apply_mode(device, &mode).is_ok() && !is_attached(device) {
+            return Ok(());
+        }
+        // Some display drivers keep their path active after the legacy display API call.
+        // Submit the current topology with only this virtual output removed.
+        let name = text(device);
+        let flags = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE;
+        for _ in 0..3 {
+            let (mut path_count, mut mode_count) = (0, 0);
+            let status = unsafe { GetDisplayConfigBufferSizes(flags, &mut path_count, &mut mode_count) };
+            if status != ERROR_SUCCESS {
+                return Err(format!("Windows could not read the display topology (code {status})."));
+            }
+            let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+            let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+            let status = unsafe {
+                QueryDisplayConfig(flags, &mut path_count, paths.as_mut_ptr(),
+                    &mut mode_count, modes.as_mut_ptr(), null_mut())
+            };
+            if status == ERROR_INSUFFICIENT_BUFFER {
+                continue;
+            }
+            if status != ERROR_SUCCESS {
+                return Err(format!("Windows could not read the active displays (code {status})."));
+            }
+            let mut retained = Vec::with_capacity(path_count as usize);
+            for path in paths.into_iter().take(path_count as usize) {
+                let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                    header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                        r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                        size: std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                        adapterId: path.sourceInfo.adapterId,
+                        id: path.sourceInfo.id,
+                    },
+                    ..Default::default()
+                };
+                let status = unsafe { DisplayConfigGetDeviceInfo(&mut source.header) };
+                if status != 0 {
+                    return Err(format!("Windows could not identify a display path (code {status})."));
+                }
+                if !text(&source.viewGdiDeviceName).eq_ignore_ascii_case(&name) {
+                    retained.push(path);
+                }
+            }
+            if retained.len() == path_count as usize && !is_attached(device) {
+                return Ok(());
+            }
+            if retained.is_empty() || retained.len() + 1 != path_count as usize {
+                return Err("Windows did not report one removable virtual display path.".into());
+            }
+            let status = unsafe {
+                SetDisplayConfig(retained.len() as u32, retained.as_ptr(), mode_count, modes.as_ptr(),
+                    SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE | SDC_VIRTUAL_MODE_AWARE)
+            };
+            if status != 0 {
+                return Err(format!("Windows could not disconnect the virtual display (code {status})."));
+            }
+            return if is_attached(device) {
+                Err("Windows still reports the virtual display as connected.".into())
+            } else {
+                Ok(())
+            };
+        }
+        Err("The display topology changed while disconnecting the virtual display.".into())
+    }
+
     impl Display {
         pub fn create(width: u32, height: u32) -> Result<Self, String> {
             let device = virtual_devices().next().ok_or("The virtual display driver is unavailable.")?;
@@ -141,7 +225,7 @@ pub mod windows {
                 read_mode(&device.DeviceName, ENUM_CURRENT_SETTINGS)
             };
             let mut display = Self { name: text(&device.DeviceName), device: device.DeviceName,
-                attached: true, original_mode };
+                needs_cleanup: true, original_mode };
             if let Err(error) = apply_mode(&display.device, &mode) {
                 let _ = display.remove();
                 return Err(error);
@@ -150,33 +234,32 @@ pub mod windows {
         }
 
         pub fn active(&self) -> bool {
-            virtual_devices().any(|device| device.DeviceName == self.device
-                && device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0)
+            is_attached(&self.device)
         }
 
         pub fn remove(&mut self) -> Result<(), String> {
-            if !self.attached || !self.active() {
-                self.attached = false;
+            if !self.needs_cleanup {
                 return Ok(());
             }
             if virtual_devices().any(|device| device.DeviceName == self.device
                 && device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0) {
                 return Err("Set a physical monitor as your main display before removing the virtual display.".into());
             }
-            let mode = self.original_mode.unwrap_or(DEVMODEW {
-                dmSize: std::mem::size_of::<DEVMODEW>() as u16,
-                dmFields: DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT,
-                ..Default::default()
-            });
-            apply_mode(&self.device, &mode)?;
-            self.attached = false;
+            if let Some(mode) = &self.original_mode {
+                apply_mode(&self.device, mode)?;
+            } else if self.active() {
+                detach(&self.device)?;
+            }
+            self.needs_cleanup = false;
             Ok(())
         }
     }
 
     impl Drop for Display {
         fn drop(&mut self) {
-            let _ = self.remove();
+            if let Err(error) = self.remove() {
+                eprintln!("DeskCast: {error}");
+            }
         }
     }
 }

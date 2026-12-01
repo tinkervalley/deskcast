@@ -72,7 +72,10 @@ Var OapUpgrade
     FileOpen $2 "$INSTDIR\virtual-display-install.log" w
     FileWrite $2 "$1$\r$\n"
     FileClose $2
-    ${If} $0 == 3010
+    ${If} $0 == 0
+      ExecWait '"$INSTDIR\deskcast.exe" --park-virtual-display' $2
+      DetailPrint "Disconnecting the idle virtual display: exit code $2"
+    ${ElseIf} $0 == 3010
       SetRebootFlag true
       SetErrorLevel 3010
     ${ElseIf} $0 != 0

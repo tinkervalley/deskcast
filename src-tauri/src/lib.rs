@@ -570,32 +570,54 @@ async fn mirror_start(
     port: Option<u16>,
     name: String,
     display: Option<i32>,
-    virtual_source: Option<bool>,
+    virtual_resolution: Option<(u32, u32)>,
 ) -> Result<mirror::MirrorSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(windows)]
-        let current = app.state::<AppState>().inner().virtual_display.lock().unwrap();
+        let mut current = app.state::<AppState>().inner().virtual_display.lock().unwrap();
         let mirror = the_mirror(&app)?;
         let sender = mirror_sender(&app);
         #[cfg(not(windows))]
-        if virtual_source.unwrap_or(false) {
+        if virtual_resolution.is_some() {
             return Err("Virtual displays are available on Windows.".into());
         }
         #[cfg(windows)]
-        let display = if virtual_source.unwrap_or(false) {
-            let name = &current.as_ref().ok_or("The virtual display is no longer active.")?.name;
-            Some(mirror.displays(&sender)?.into_iter()
-                .find(|display| display.name.eq_ignore_ascii_case(name) && !display.primary)
-                .ok_or("The virtual display is no longer available for capture.")?.index)
+        let sending = mirror.snapshot().is_sending();
+        #[cfg(windows)]
+        if !sending {
+            disconnect_virtual_display(&mut current)?;
+        }
+        #[cfg(windows)]
+        let (display, new_display) = if let Some((width, height)) = virtual_resolution {
+            if sending {
+                let active = current.as_ref().ok_or("Stop mirroring before using Extend.")?;
+                let index = capture_display(&mirror, &sender, &active.name, None)?;
+                (Some(index), None)
+            } else {
+                if !virtual_display::RESOLUTIONS.contains(&(width, height)) {
+                    return Err("Choose a supported virtual display resolution.".into());
+                }
+                let virtual_display = virtual_display::windows::Display::create(width, height)?;
+                let index = capture_display(&mirror, &sender, &virtual_display.name, Some((width, height)))?;
+                (Some(index), Some(virtual_display))
+            }
         } else {
-            display
+            if current.is_some() {
+                return Err("Stop extending before using Mirror.".into());
+            }
+            (display, None)
         };
         let caps = mirror.capabilities(&sender).unwrap_or_default();
         let mut options = app.state::<AppState>().prefs.lock().unwrap().mirror.connect_options(caps);
         if let Some(display) = display {
             options["display"] = display.into();
         }
-        mirror.start(&sender, &target, port, &name, options)
+        let snapshot = mirror.start(&sender, &target, port, &name, options)?;
+        #[cfg(windows)]
+        if let Some(display) = new_display {
+            *current = Some(display);
+        }
+        Ok(snapshot)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -627,10 +649,7 @@ fn stop_mirror(app: &AppHandle, target: Option<&str>) -> Result<mirror::MirrorSn
     let snapshot = the_mirror(app)?.stop(target)?;
     #[cfg(windows)]
     if !snapshot.is_sending() {
-        if let Some(display) = current.as_mut() {
-            display.remove()?;
-        }
-        *current = None;
+        disconnect_virtual_display(&mut current)?;
     }
     Ok(snapshot)
 }
@@ -659,71 +678,37 @@ async fn virtual_display_status(app: AppHandle) -> Result<virtual_display::Statu
     }
 }
 
-#[tauri::command]
-async fn create_virtual_display(app: AppHandle, width: u32, height: u32) -> Result<mirror::Display, String> {
-    #[cfg(windows)]
-    {
-        tauri::async_runtime::spawn_blocking(move || {
-            if !virtual_display::RESOLUTIONS.contains(&(width, height)) {
-                return Err("Choose a supported virtual display resolution.".into());
+#[cfg(windows)]
+fn capture_display(
+    mirror: &mirror::Mirror,
+    sender: &mirror::SenderCommand,
+    name: &str,
+    resolution: Option<(u32, u32)>,
+) -> Result<i32, String> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Ok(displays) = mirror.displays(sender) {
+            if let Some(display) = displays.into_iter().find(|display| {
+                display.name.eq_ignore_ascii_case(name) && !display.primary
+                    && resolution.is_none_or(|size| size == (display.width, display.height))
+            }) {
+                return Ok(display.index);
             }
-            let state = app.state::<AppState>();
-            let mut current = state.virtual_display.lock().unwrap();
-            if current.as_ref().is_some_and(|display| display.active()) {
-                return Err("Remove the current virtual display before creating another one.".into());
-            }
-            let mirror = the_mirror(&app)?;
-            if mirror.snapshot().is_sending() {
-                return Err("Stop mirroring before adding a virtual display.".into());
-            }
-            let sender = mirror_sender(&app);
-            let mut virtual_display = virtual_display::windows::Display::create(width, height)?;
-            let deadline = std::time::Instant::now() + Duration::from_secs(3);
-            while std::time::Instant::now() < deadline {
-                if let Ok(displays) = mirror.displays(&sender) {
-                    if let Some(display) = displays.into_iter().find(|display| {
-                        display.name.eq_ignore_ascii_case(&virtual_display.name) && !display.primary
-                            && display.width == width && display.height == height
-                    }) {
-                        *current = Some(virtual_display);
-                        return Ok(display);
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(150));
-            }
-            virtual_display.remove()?;
-            Err("Windows did not expose the requested extended display to Open AirPlay's capture adapter.".into())
-        }).await.map_err(|e| e.to_string())?
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (app, width, height);
-        Err("Virtual displays are available on Windows.".into())
+        }
+        if resolution.is_none() || Instant::now() >= deadline {
+            return Err("Windows did not expose the extended display for capture.".into());
+        }
+        std::thread::sleep(Duration::from_millis(150));
     }
 }
 
-#[tauri::command]
-async fn remove_virtual_display(app: AppHandle) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        tauri::async_runtime::spawn_blocking(move || {
-            let state = app.state::<AppState>();
-            let mut current = state.virtual_display.lock().unwrap();
-            if the_mirror(&app)?.snapshot().is_sending() {
-                return Err("Stop mirroring before removing the virtual display.".into());
-            }
-            if let Some(display) = current.as_mut() {
-                display.remove()?;
-            }
-            *current = None;
-            Ok(())
-        }).await.map_err(|e| e.to_string())?
+#[cfg(windows)]
+fn disconnect_virtual_display(current: &mut Option<virtual_display::windows::Display>) -> Result<(), String> {
+    if let Some(display) = current.as_mut() {
+        display.remove()?;
     }
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        Ok(())
-    }
+    *current = None;
+    Ok(())
 }
 
 /// Refresh discovery after a network change or wake.
@@ -890,6 +875,14 @@ fn spawn_foreground_watch(app: AppHandle) {
 fn spawn_foreground_watch(_app: AppHandle) {}
 
 pub fn run() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--park-virtual-display") {
+        if let Err(error) = virtual_display::windows::park_installed_display() {
+            eprintln!("DeskCast: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // A second launch (from Start, say) holds the right to take the foreground; let the running
     // instance it signals use it, so the panel it opens gets the focus.
     #[cfg(windows)]
@@ -951,6 +944,21 @@ pub fn run() {
                     move |snapshot| {
                         let _ = events.emit("mirror-status", snapshot);
                         set_tray_sending(&events, &TRAY_MIRRORING, snapshot.is_sending());
+                        #[cfg(windows)]
+                        if !snapshot.is_sending() {
+                            let app = events.clone();
+                            // Mirror publishes with its mutex held. Recheck after taking the
+                            // display lock so a late status cannot disconnect a newer session.
+                            tauri::async_runtime::spawn_blocking(move || {
+                                let state = app.state::<AppState>();
+                                let mut current = state.virtual_display.lock().unwrap();
+                                if current.is_some() && !the_mirror(&app).is_ok_and(|mirror| mirror.snapshot().is_sending()) {
+                                    if let Err(error) = disconnect_virtual_display(&mut current) {
+                                        eprintln!("DeskCast: {error}");
+                                    }
+                                }
+                            });
+                        }
                     },
                     || {
                         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -1006,7 +1014,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_prefs, set_prefs, set_visible_devices, set_device_hidden, sender_send, sender_stop, sender_health, sender_pair_begin, sender_pair_code, sender_pair_cancel, panel_fit, panel_hide, panel_visible, mirror_status, mirror_start, mirror_code, mirror_stop, mirror_displays, set_mirror_options, mirror_capabilities, virtual_display_status, create_virtual_display, remove_virtual_display, added_device_check, added_device_save, added_device_remove])
+        .invoke_handler(tauri::generate_handler![get_prefs, set_prefs, set_visible_devices, set_device_hidden, sender_send, sender_stop, sender_health, sender_pair_begin, sender_pair_code, sender_pair_cancel, panel_fit, panel_hide, panel_visible, mirror_status, mirror_start, mirror_code, mirror_stop, mirror_displays, set_mirror_options, mirror_capabilities, virtual_display_status, added_device_check, added_device_save, added_device_remove])
         .build(tauri::generate_context!())
         .expect("error while building DeskCast");
 

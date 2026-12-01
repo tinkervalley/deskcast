@@ -14,7 +14,7 @@ The Windows installer bundles the code-signed x64 [Virtual Display Driver](https
 
 For unattended installs with `/S`, approve the driver signing certificate in the computer's **Trusted Publishers** store through Group Policy before running setup.
 
-**Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. The display driver can also be used by other apps and remains installed after removing DeskCast.
+**Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. DeskCast disconnects its bundled virtual display when the last Extend stream stops. The driver stays installed.
 
 Virtual display support needs a Windows and Apple TV pilot before workstation deployment. Check that Windows uses the new display as an extension, the TV shows that display only, a custom resolution such as 1600 × 900 works, and the display disappears after removal or exit.
 

@@ -36,16 +36,10 @@ window.OapMirror = (() => {
       state.ticked = state.ticked.includes(ip) ? state.ticked.filter((t) => t !== ip) : [...state.ticked, ip];
     },
     async start(targets) {
-      if (state.mode === "extend" && !state.virtualDisplay.name) {
-        const [width, height] = MirrorAdvanced.resolution();
-        const display = await invoke("create_virtual_display", { width, height });
-        state.virtualDisplay.name = display.name;
-        state.display = display.index;
-        await loadDisplays(display.name);
-      }
+      const virtualResolution = state.mode === "extend" ? MirrorAdvanced.resolution() : null;
       for (const d of targets) {
         await invoke("mirror_start", { target: d.ip, port: d.port ?? null, name: d.name,
-          display: state.display, virtualSource: state.mode === "extend" });
+          display: state.display, virtualResolution });
       }
     },
     remove: async (target) => { await invoke("mirror_stop", { target: target ?? null }); await loadDisplays(); },
@@ -424,7 +418,10 @@ window.OapMirror = (() => {
     const wasSending = sending();
     state.snapshot = e.payload || { targets: [] };
     // When mirroring ends, the sheet offers the device it was opened from again.
-    if (wasSending && !sending() && state.ticked.length === 0 && state.from) state.ticked = [state.from];
+    if (wasSending && !sending()) {
+      if (state.ticked.length === 0 && state.from) state.ticked = [state.from];
+      loadDisplays();
+    }
     host.changed();
   });
   // Listen first, then ask: a push that lands before the reply is newer, so the reply is dropped.
