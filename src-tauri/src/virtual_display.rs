@@ -56,8 +56,12 @@ pub mod windows {
         })
     }
 
-    pub fn available() -> bool {
-        virtual_devices().next().is_some()
+    pub fn supported_resolutions() -> Vec<(u32, u32)> {
+        let Some(device) = virtual_devices().next() else { return Vec::new() };
+        let modes: Vec<_> = (0..).map_while(|index| read_mode(&device.DeviceName, index))
+            .map(|mode| (mode.dmPelsWidth, mode.dmPelsHeight))
+            .collect();
+        super::RESOLUTIONS.into_iter().filter(|size| modes.contains(size)).collect()
     }
 
     fn installed_by_deskcast() -> bool {
@@ -115,7 +119,7 @@ pub mod windows {
 
     impl Display {
         pub fn create(width: u32, height: u32) -> Result<Self, String> {
-            let device = virtual_devices().next().ok_or("The virtual display driver is unavailable.")?;
+            let device = virtual_devices().next().ok_or("Install and enable the Virtual Display Driver to use Extend.")?;
             if device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 {
                 return Err("Set a physical monitor as your main display first.".into());
             }

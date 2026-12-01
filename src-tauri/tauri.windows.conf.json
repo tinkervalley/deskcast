@@ -5,14 +5,13 @@
       "nsis"
     ],
     "resources": {
-      "../engine/runtime/": "engine/",
+      "../engine/runtime/bin/": "engine/bin/",
       "../sender/dist/oap-sender/": "sender/",
       "icons/icon.ico": "icons/icon.ico",
       "../LICENSE": "LICENSE",
       "../NOTICE": "NOTICE",
       "windows/forget-credentials.ps1": "forget-credentials.ps1",
-      "windows/uninstall-context.ps1": "uninstall-context.ps1",
-      "windows/install-virtual-display.ps1": "install-virtual-display.ps1"
+      "windows/uninstall-context.ps1": "uninstall-context.ps1"
     },
     "windows": {
       "nsis": {

@@ -59,6 +59,13 @@
     return `<div class="oai-group-row"><label for="adv-${row.field}">${esc(row.label)}${small}</label><span class="oai-sel"><select id="adv-${row.field}" data-field="${row.field}"${off}>${options}</select>${DOWN}</span></div>`;
   }
 
+  function extensionResolution(value, extension) {
+    const available = extension.map((size) => size.join("x"));
+    if (available.includes(value)) return value;
+    if (available.includes("1920x1080")) return "1920x1080";
+    return available[0] || "1920x1080";
+  }
+
   /** `ready`: the saved options have loaded; until then the rows can't be changed (a change would
    *  save over the options it hasn't seen). */
   function html(o, caps, open, error, ready, extension) {
@@ -68,7 +75,7 @@
     const resolution = { field: "virtual_resolution", label: "Extended display resolution",
       choices: extension.map(([w, h]) => [`${w}x${h}`, `${w} × ${h}`]) };
     return `${head}<div class="oai-group is-flush">
-      ${extension.length ? selectRow(resolution, o.virtual_resolution || "1920x1080", off) : ""}
+      ${extension.length ? selectRow(resolution, extensionResolution(o.virtual_resolution, extension), off) : ""}
       ${ROWS.map((r) => selectRow(r, o[r.field], off)).join("")}
       <div class="oai-group-row"><label for="adv-video_codec">Video format<small>The only one on Windows today</small></label><span class="oai-sel is-dim"><select id="adv-video_codec" disabled><option>H.264</option></select>${DOWN}</span></div>
       <div class="oai-group-row"><label for="adv-show_cursor">Show the pointer</label><input type="checkbox" class="oai-switch is-small" id="adv-show_cursor" data-switch="show_cursor"${o.show_cursor !== false ? " checked" : ""}${off}></div>
@@ -146,7 +153,7 @@
       state.extension = resolutions;
       render();
     }
-    const resolution = () => (state.options.virtual_resolution || "1920x1080").split("x").map(Number);
+    const resolution = () => extensionResolution(state.options.virtual_resolution, state.extension).split("x").map(Number);
     return { loadCapabilities, sendsSound, setExtension, resolution };
   }
 

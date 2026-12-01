@@ -10,13 +10,15 @@ DeskCast sends a Windows screen or media to AirPlay devices from the system tray
 
 ## Add a virtual display
 
-The Windows installer bundles the code-signed x64 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23). Run the installer normally and select **Install** if Windows asks to approve the driver from **SignPath Foundation**. If Windows requests a restart, finish the restart before using Extend.
+Install DeskCast normally. **Mirror** works with DeskCast alone. **Extend** requires the separately installed x64 Virtual Display Driver (MttVDD).
 
-For unattended installs with `/S`, approve the driver signing certificate in the computer's **Trusted Publishers** store through Group Policy before running setup.
+1. Download and extract [Virtual Driver Control 25.7.23](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23) from `VDD.Control.25.7.23.zip`.
+2. Run Virtual Driver Control and choose **Install** for **Virtual Display Driver**. If Windows requests a restart, restart before using Extend.
+3. Open DeskCast and choose **Share screen → Extend**. If the driver is missing or disabled, DeskCast disables Extend.
 
 **Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. The display driver can also be used by other apps and remains installed after removing DeskCast.
 
-Virtual display support needs a Windows and Apple TV pilot before workstation deployment. Check that Windows uses the new display as an extension, the TV shows that display only, a custom resolution such as 1600 × 900 works, and the display disappears after removal or exit.
+Virtual display support needs a Windows and Apple TV pilot before workstation deployment. Check that Windows uses the new display as an extension, the TV shows that display only, a custom resolution such as 1600 × 900 works, and DeskCast restores the display’s previous mode when sharing stops.
 
 ## Show only selected devices
 
@@ -43,7 +45,7 @@ Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, and MSYS2 UCRT64. D
 1. Run `npm ci` from the repository root. Create `sender/.venv` with Python, install `sender/requirements-bootstrap.txt`, `sender/requirements.txt`, and `sender/requirements-build.txt` into it, then run `npm run build-sender`.
 2. Create `engine/runtime/bin` and build the mirror sender with `go build -trimpath -o engine/runtime/bin/open-airplay-sender.exe ./cmd/open-airplay`.
 3. From MSYS2 UCRT64, run `bash engine/stage-mirror-sender.sh` to stage FFmpeg and its dependencies.
-4. In PowerShell, run `./engine/stage-virtual-display.ps1` to stage the signed driver, then run `npm run build`. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis`.
+4. In PowerShell, run `npm run build`. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis`.
 
 ## Credits and license
 

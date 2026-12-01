@@ -18,7 +18,7 @@ window.OapMirror = (() => {
     ticked: [],          // TV addresses ticked in the sheet
     displays: [],        // this PC's displays; the picker shows with two or more
     display: null,       // the chosen display's index
-    virtualDisplay: { available: false, name: null, resolutions: [] },
+    virtualDisplay: null,
     mode: "mirror",
     busy: new Set(),     // "start", "stop", "code"
     error: null,         // a failed command, in plain words
@@ -36,7 +36,7 @@ window.OapMirror = (() => {
       state.ticked = state.ticked.includes(ip) ? state.ticked.filter((t) => t !== ip) : [...state.ticked, ip];
     },
     async start(targets) {
-      if (state.mode === "extend" && !state.virtualDisplay.name) {
+      if (state.mode === "extend" && !state.virtualDisplay?.name) {
         const [width, height] = MirrorAdvanced.resolution();
         const display = await invoke("create_virtual_display", { width, height });
         state.virtualDisplay.name = display.name;
@@ -184,7 +184,7 @@ window.OapMirror = (() => {
       invoke("mirror_displays").catch(() => null),
       invoke("virtual_display_status").catch(() => null),
     ]);
-    if (virtualDisplay) state.virtualDisplay = virtualDisplay;
+    state.virtualDisplay = virtualDisplay;
     if (displays) {
       state.displays = displays;
       const choice = state.displays.find((d) => d.name === selectedName);
@@ -238,20 +238,22 @@ window.OapMirror = (() => {
 
     const pickSource = m.mode === "pick";
     const busy = state.busy.has("start");
+    const canExtend = state.virtualDisplay?.available === true;
+    const extendHelp = "Install and enable the Virtual Display Driver to use Extend.";
     const showDisplays = pickSource && state.mode === "mirror" && state.displays.length > 1;
     region("display-mode", pickSource ? '<div class="m-displays" role="group" aria-label="Screen sharing mode">' +
       ["mirror", "extend"].map((mode) => '<button type="button" class="oai-btn" data-mirror="mode" data-mode="' + mode +
-        '" aria-pressed="' + (state.mode === mode) + '"' + (busy || (mode === "extend" && !state.virtualDisplay.available) ? ' disabled' : '') +
-        (mode === "extend" && !state.virtualDisplay.available ? ' title="The virtual display driver is unavailable"' : '') +
-        '>' + (mode === "mirror" ? "Mirror" : "Extend") + '</button>').join("") + "</div>" : "");
-    const physical = state.displays.filter((display) => display.name !== state.virtualDisplay.name);
+        '" aria-pressed="' + (state.mode === mode) + '"' + (busy || (mode === "extend" && !canExtend) ? ' disabled' : '') +
+        '>' + (mode === "mirror" ? "Mirror" : "Extend") + '</button>').join("") + "</div>" +
+      (state.virtualDisplay && !canExtend ? `<div class="m-note">${extendHelp}</div>` : "") : "");
+    const physical = state.displays.filter((display) => display.name !== state.virtualDisplay?.name);
     region("displays", showDisplays && physical.length > 1 ? '<div class="m-sect">Display</div><div class="m-displays">' +
       physical.map((d, i) => '<button class="m-disp ' + (d.index === state.display ? "on" : "") +
         '" data-mirror="display" data-index="' + d.index + '" aria-pressed="' + (d.index === state.display) +
         '"><span class="scr">' + (i + 1) + '</span>' + d.width + '×' + d.height + '</button>').join("") +
       "</div>" : "");
     root.querySelector('[data-slot="mirror-advanced"]').hidden = !pickSource;
-    MirrorAdvanced.setExtension(pickSource && state.mode === "extend" ? state.virtualDisplay.resolutions || [] : []);
+    MirrorAdvanced.setExtension(pickSource && state.mode === "extend" ? state.virtualDisplay?.resolutions || [] : []);
     const add = root.querySelector('[data-slot="mirror-add"]');
     add.hidden = m.mode !== "live";
     if (m.mode !== "live") state.adding = false;

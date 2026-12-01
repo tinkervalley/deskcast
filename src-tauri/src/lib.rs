@@ -649,7 +649,8 @@ async fn virtual_display_status(app: AppHandle) -> Result<virtual_display::Statu
             let state = app.state::<AppState>();
             let current = state.virtual_display.lock().unwrap();
             let name = current.as_ref().and_then(|display| display.active().then(|| display.name.clone()));
-            virtual_display::Status { available: virtual_display::windows::available(), name, resolutions: virtual_display::RESOLUTIONS.to_vec() }
+            let resolutions = virtual_display::windows::supported_resolutions();
+            virtual_display::Status { available: !resolutions.is_empty(), name, resolutions }
         }).await.map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
