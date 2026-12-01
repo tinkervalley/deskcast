@@ -30,6 +30,10 @@ To provision this setting, set the top-level `visible_devices` array in each use
 
 ## Build the Windows installer
 
+The [Build DeskCast installer workflow](https://github.com/tinkervalley/deskcast/actions/workflows/build-installer.yml) runs on pushes to `main` and can also be started with **Run workflow**. Download **DeskCast-Windows-x64** from the completed run's **Artifacts** section for the NSIS installer and its SHA-256 checksum.
+
+### Build locally
+
 Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, and MSYS2 UCRT64. DeskCast keeps the upstream sender protocol and sidecar layout.
 
 1. Run `npm ci` from the repository root. Create `sender/.venv` with Python, install `sender/requirements-bootstrap.txt`, `sender/requirements.txt`, and `sender/requirements-build.txt` into it, then run `npm run build-sender`.
