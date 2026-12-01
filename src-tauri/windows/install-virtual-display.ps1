@@ -1,9 +1,14 @@
-param([Parameter(Mandatory = $true)][string]$PackageDirectory)
+param(
+    [Parameter(Mandatory = $true)][string]$PackageDirectory,
+    [switch]$SilentInstall
+)
 
 $ErrorActionPreference = 'Stop'
 if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
     $powershell64 = Join-Path $env:WINDIR 'Sysnative/WindowsPowerShell/v1.0/powershell.exe'
-    & $powershell64 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -PackageDirectory $PackageDirectory
+    $scriptArguments = @('-PackageDirectory', $PackageDirectory)
+    if ($SilentInstall) { $scriptArguments += '-SilentInstall' }
+    & $powershell64 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath @scriptArguments
     exit $LASTEXITCODE
 }
 
@@ -86,7 +91,7 @@ public static class DeskCastDriverSetup {
         if (!result) throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    public static bool Install(string hardwareId, string inf, bool createDevice) {
+    public static bool Install(string hardwareId, string inf, bool createDevice, bool silentInstall) {
         var classGuid = new Guid("4D36E968-E325-11CE-BFC1-08002BE10318");
         var set = SetupDiCreateDeviceInfoList(ref classGuid, IntPtr.Zero);
         if (set == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -107,7 +112,14 @@ public static class DeskCastDriverSetup {
 
             const UInt32 NonInteractive = 4;
             bool reboot;
-            Check(UpdateDriverForPlugAndPlayDevices(IntPtr.Zero, hardwareId, inf, NonInteractive, out reboot));
+            UInt32 flags = silentInstall ? NonInteractive : 0u;
+            if (!UpdateDriverForPlugAndPlayDevices(IntPtr.Zero, hardwareId, inf, flags, out reboot)) {
+                int error = Marshal.GetLastWin32Error();
+                if (silentInstall && error == unchecked((int)0xE0000242)) {
+                    throw new Win32Exception(error, "Silent driver installation needs SignPath Foundation in Windows Trusted Publishers (0xE0000242).");
+                }
+                throw new Win32Exception(error);
+            }
             return reboot;
         } catch {
             const UInt32 RemoveDevice = 5;
@@ -120,7 +132,7 @@ public static class DeskCastDriverSetup {
 }
 '@
 
-if ([DeskCastDriverSetup]::Install($hardwareId, $inf, -not $existing)) {
+if ([DeskCastDriverSetup]::Install($hardwareId, $inf, -not $existing, $SilentInstall.IsPresent)) {
     Write-Output 'Restart Windows to finish installing the virtual display driver.'
     exit 3010
 }

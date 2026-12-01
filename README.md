@@ -10,7 +10,9 @@ DeskCast sends a Windows screen or media to AirPlay devices from the system tray
 
 ## Add a virtual display
 
-The Windows installer bundles the code-signed x64 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23). It verifies the driver catalog and installs through Windows Plug and Play without adding certificates to Windows trust stores. If Windows requests a restart, finish the restart before using Extend.
+The Windows installer bundles the code-signed x64 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23). Run the installer normally and select **Install** if Windows asks to approve the driver from **SignPath Foundation**. If Windows requests a restart, finish the restart before using Extend.
+
+For unattended installs with `/S`, approve the driver signing certificate in the computer's **Trusted Publishers** store through Group Policy before running setup.
 
 **Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. The display driver can also be used by other apps and remains installed after removing DeskCast.
 

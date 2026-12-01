@@ -62,7 +62,10 @@ Var OapUpgrade
   Pop $0
   DetailPrint "Firewall rule for the mirror sender: netsh exit code $0"
   ${If} ${FileExists} "$INSTDIR\engine\virtual-display\MttVDD.inf"
-    nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\install-virtual-display.ps1" -PackageDirectory "$INSTDIR\engine\virtual-display"`
+    StrCpy $3 ""
+    IfSilent 0 +2
+      StrCpy $3 "-SilentInstall"
+    nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\install-virtual-display.ps1" -PackageDirectory "$INSTDIR\engine\virtual-display" $3`
     Pop $0
     Pop $1
     DetailPrint "Virtual display driver: $1"
