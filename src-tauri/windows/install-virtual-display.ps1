@@ -6,6 +6,12 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
     & $powershell64 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -PackageDirectory $PackageDirectory
     exit $LASTEXITCODE
 }
+
+# The launcher may be PowerShell 7. Use the inbox modules for this Windows PowerShell process.
+$inboxModules = "$PSHOME\Modules"
+$env:PSModulePath = $inboxModules
+Import-Module -Name "$inboxModules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop
+
 $hardwareId = 'Root\MttVDD'
 $inf = Join-Path $PackageDirectory 'MttVDD.inf'
 $catalog = Get-AuthenticodeSignature -FilePath (Join-Path $PackageDirectory 'mttvdd.cat')
