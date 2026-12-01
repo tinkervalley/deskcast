@@ -73,6 +73,25 @@ jobs:
       - name: Build the NSIS installer
         run: npm run build
 
+      - name: Prepare the installer and checksum
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)." }
+          $installer = $installers[0]
+          New-Item -ItemType Directory installer | Out-Null
+          Copy-Item -LiteralPath $installer.FullName -Destination installer
+          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "installer/$($installer.Name).sha256" -Value "$hash  $($installer.Name)" -Encoding ascii
+
+      - name: Upload the Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeskCast-Windows-x64
+          path: installer/
+          if-no-files-found: error
+          compression-level: 0
+
       - name: Verify the silent installer registers the display driver
         shell: pwsh
         run: |
@@ -92,31 +111,21 @@ jobs:
           }
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File | Select-Object -First 1
           $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          Get-Content "$env:ProgramFiles/DeskCast/virtual-display-install.log" -ErrorAction SilentlyContinue
           if ($setup.ExitCode -notin 0, 3010) {
-            Get-Content "$env:ProgramFiles/DeskCast/virtual-display-install.log" -ErrorAction SilentlyContinue
             Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
             throw "DeskCast setup exited with code $($setup.ExitCode)."
           }
+
+          $device = Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" |
+            Where-Object { $_.HardwareID -contains 'Root\MttVDD' } | Select-Object -First 1
           $driver = Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='DISPLAY'" |
-            Where-Object { $_.HardwareID -like '*MttVDD*' -and $_.IsSigned }
-          if (-not $driver) { throw 'The installer did not register a signed MttVDD driver.' }
-          Write-Output "Registered MttVDD driver $($driver.DriverVersion)."
-
-      - name: Prepare the installer and checksum
-        shell: pwsh
-        run: |
-          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File)
-          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)." }
-          $installer = $installers[0]
-          New-Item -ItemType Directory installer | Out-Null
-          Copy-Item -LiteralPath $installer.FullName -Destination installer
-          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -LiteralPath "installer/$($installer.Name).sha256" -Value "$hash  $($installer.Name)" -Encoding ascii
-
-      - name: Upload the Windows installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: DeskCast-Windows-x64
-          path: installer/
-          if-no-files-found: error
-          compression-level: 0
+            Where-Object { $_.DeviceID -eq $device.PNPDeviceID } | Select-Object -First 1
+          if ($device) {
+            Write-Output "Device $($device.PNPDeviceID), status $($device.ConfigManagerErrorCode)."
+          }
+          if (-not $driver -or -not $driver.IsSigned) {
+            Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
+            throw 'No signed driver was found for the MttVDD display device.'
+          }
+          Write-Output "Registered MttVDD driver $($driver.DriverVersion) ($($driver.InfName))."
