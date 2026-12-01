@@ -1,0 +1,89 @@
+name: Build DeskCast installer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-ffmpeg
+
+      - name: Build the cast sender
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci
+          python -I -S -m venv sender/.venv
+          $python = './sender/.venv/Scripts/python.exe'
+          & $python -I -m pip install --no-deps -r sender/requirements-bootstrap.txt
+          & $python -I -m pip install -r sender/requirements.txt -r sender/requirements-build.txt
+          npm run build-sender
+
+      - name: Build the mirror sender
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force engine/runtime/bin | Out-Null
+          go build -trimpath -o engine/runtime/bin/open-airplay-sender.exe ./cmd/open-airplay
+
+      - name: Stage FFmpeg and check the mirror sender
+        shell: msys2 {0}
+        run: bash engine/stage-mirror-sender.sh
+
+      - name: Build the NSIS installer
+        run: npm run build
+
+      - name: Prepare the installer and checksum
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)." }
+          $installer = $installers[0]
+          New-Item -ItemType Directory installer | Out-Null
+          Copy-Item -LiteralPath $installer.FullName -Destination installer
+          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "installer/$($installer.Name).sha256" -Value "$hash  $($installer.Name)" -Encoding ascii
+
+      - name: Upload the Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeskCast-Windows-x64
+          path: installer/
+          if-no-files-found: error
+          compression-level: 0
