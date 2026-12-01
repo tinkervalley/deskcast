@@ -76,10 +76,25 @@ jobs:
       - name: Verify the silent installer registers the display driver
         shell: pwsh
         run: |
+          # Model a workstation whose administrator has approved the driver's publisher.
+          $signature = Get-AuthenticodeSignature 'engine/runtime/virtual-display/mttvdd.cat'
+          $signer = $signature.SignerCertificate
+          $expectedSigner = '69DFD3E1CBD49F039463EDFE4C0D876C1DC7FDCD3AEF08700A41355DC6C15FDB'
+          if ($signature.Status -ne 'Valid' -or $signer.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256) -ne $expectedSigner) {
+            throw 'Unexpected virtual display driver signer.'
+          }
+          $publisherStore = [System.Security.Cryptography.X509Certificates.X509Store]::new('TrustedPublisher', 'LocalMachine')
+          $publisherStore.Open('ReadWrite')
+          try {
+            $publisherStore.Add($signer)
+          } finally {
+            $publisherStore.Dispose()
+          }
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File | Select-Object -First 1
           $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
           if ($setup.ExitCode -notin 0, 3010) {
             Get-Content "$env:ProgramFiles/DeskCast/virtual-display-install.log" -ErrorAction SilentlyContinue
+            Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
             throw "DeskCast setup exited with code $($setup.ExitCode)."
           }
           $driver = Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='DISPLAY'" |
