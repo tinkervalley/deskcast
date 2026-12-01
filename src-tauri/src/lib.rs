@@ -17,6 +17,8 @@ pub mod speakers;
 pub mod status;
 pub mod supervisor;
 mod virtual_display;
+#[cfg(windows)]
+mod native_ui;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -65,6 +67,8 @@ struct AppState {
     /// Where prefs are saved; set during setup.
     prefs_path: Mutex<Option<PathBuf>>,
     panel: PanelState,
+    #[cfg(windows)]
+    native_ui: native_ui::NativeUi,
     /// Mirroring this PC to a TV; set during setup.
     mirror: std::sync::OnceLock<mirror::Mirror>,
     #[cfg(windows)]
@@ -428,6 +432,37 @@ async fn sender_send(app: AppHandle, command: Value) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(windows)]
+fn migrate_windows_profile(app: &AppHandle) -> std::io::Result<()> {
+    use std::fs;
+    let path = app.path();
+    let legacy = &app.config().identifier;
+    if let (Ok(base), Ok(new)) = (path.config_dir(), path.app_config_dir()) {
+        let old = base.join(legacy);
+        if old.is_dir() && !new.exists() {
+            fs::rename(&old, &new)?;
+        } else if old.is_dir() {
+            for name in ["settings.json", cast_credentials::FILE_NAME] {
+                let source = old.join(name);
+                let destination = new.join(name);
+                if source.is_file() && !destination.exists() {
+                    fs::rename(source, destination)?;
+                }
+            }
+        }
+    }
+    if let (Ok(base), Ok(new)) = (path.local_data_dir(), path.app_log_dir()) {
+        let old = base.join(legacy).join("logs");
+        if old.is_dir() && !new.exists() {
+            if let Some(parent) = new.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::rename(old, new)?;
+        }
+    }
+    Ok(())
+}
+
 /// What pairing a cast device gave us, per device: in Windows Credential Manager, elsewhere in
 /// <app config dir>/cast-credentials.json. On Windows, a pairing an unfinished move left in that
 /// file still works (see cast_credentials::LegacyFallback).
@@ -767,6 +802,11 @@ fn place_panel(app: &AppHandle) {
 /// Opens the panel above the tray icon (the last clicked position, else wherever the icon is now).
 fn show_panel(app: &AppHandle) {
     let state = app.state::<AppState>();
+    #[cfg(windows)]
+    if state.native_ui.show(app) {
+        state.panel.visible.store(true, Ordering::SeqCst);
+        return;
+    }
     if state.panel.anchor.lock().unwrap().is_none() {
         let rect = app.tray_by_id("main").and_then(|t| t.rect().ok().flatten());
         *state.panel.anchor.lock().unwrap() = rect.map(|r| to_panel_rect(&r, 1.0));
@@ -785,6 +825,10 @@ fn show_panel(app: &AppHandle) {
 fn hide_panel(app: &AppHandle, dismissed: bool) {
     let state = app.state::<AppState>();
     state.panel.visible.store(false, Ordering::SeqCst);
+    #[cfg(windows)]
+    if state.native_ui.hide() {
+        return;
+    }
     if dismissed {
         *state.panel.last_dismissed.lock().unwrap() = Some(Instant::now());
     }
@@ -838,7 +882,7 @@ fn spawn_foreground_watch(app: AppHandle) {
     unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, hwnd: HWND, _: i32, _: i32, _: u32, _: u32) {
         let Some(app) = APP.get() else { return };
         let state = app.state::<AppState>();
-        if !state.panel.visible.load(Ordering::SeqCst) {
+        if state.native_ui.running() || !state.panel.visible.load(Ordering::SeqCst) {
             return;
         }
         let mut fg = panel::Foreground { none: hwnd.is_null(), ..Default::default() };
@@ -904,6 +948,10 @@ pub fn run() {
             #[cfg(windows)]
             if let Err(error) = virtual_display::windows::park_installed_display() {
                 eprintln!("DeskCast: {error}");
+            }
+            #[cfg(windows)]
+            if let Err(error) = migrate_windows_profile(app.handle()) {
+                eprintln!("DeskCast could not migrate the Windows profile: {error}");
             }
             // Load saved prefs before anything reads them.
             {
@@ -1005,6 +1053,8 @@ pub fn run() {
                 })
                 .build(app)?;
 
+            #[cfg(windows)]
+            native_ui::NativeUi::listen(app.handle());
             spawn_network_watcher(app.handle().clone());
             spawn_foreground_watch(app.handle().clone());
 
@@ -1022,6 +1072,8 @@ pub fn run() {
     // explicitly on every way out (tray Quit, closing the last window, OS shutdown).
     app.run(|app, event| {
         if let RunEvent::Exit = event {
+            #[cfg(windows)]
+            app.state::<AppState>().native_ui.shutdown();
             if let Some(mirror) = app.state::<AppState>().mirror.get() {
                 mirror.shutdown();
             }

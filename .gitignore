@@ -16,3 +16,8 @@ engine/runtime/
 /artifacts
 sender/dist/
 sender/build/
+
+# WinUI build and packaging outputs
+/winui/bin/
+/winui/obj/
+/winui/publish/

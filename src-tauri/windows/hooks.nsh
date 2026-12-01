@@ -104,8 +104,10 @@ Var OapUpgrade
   ${AndIf} $UpdateMode <> 1
     ; This runs as the account the uninstaller runs as. If that isn't the account signed in (a standard
     ; user's uninstall approved by an administrator), the script names the account it cleaned and says
-    ; the signed-in user's data stayed; Tauri's folder removal acts for the same account.
-    nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\forget-credentials.ps1" -AppId "${BUNDLEID}" ${OAP_CREDENTIAL_PREFIXES}`
+    ; the signed-in user's data stayed. Tauri also removes the legacy folders for this account.
+    RMDir /r "$APPDATA\deskcast"
+    RMDir /r "$LOCALAPPDATA\deskcast"
+    nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\forget-credentials.ps1" -AppId "deskcast" ${OAP_CREDENTIAL_PREFIXES}`
     Pop $0 ; 0 all done; 1 some entries left; 2 another (or an unidentified) account's data may remain; 3 both (other: PowerShell failed)
     Pop $1 ; what it did and what is left, in words (counts only, never the entries)
     DetailPrint "Credential Manager: $1"

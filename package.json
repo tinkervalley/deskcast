@@ -8,7 +8,7 @@
     "build-sender": "node sender/python.js sender/freeze.py",
     "tauri": "tauri",
     "dev": "npm run sync-tokens && tauri dev",
-    "build": "npm run sync-tokens && tauri build",
+    "build": "npm run sync-tokens && node winui/build.cjs",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml && npm run test:ui && npm run test:sender && npm run test:installer",
     "test:installer": "node tests/installer/run.js",
     "test:sender": "node sender/python.js -m unittest discover -s sender/tests",

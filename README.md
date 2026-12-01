@@ -24,7 +24,7 @@ Open **Settings → Visible devices** and enter one device name or address per l
 
 Right-click a device and choose **Hide device** to hide it for your profile. Choose **More → Show hidden devices** to see hidden devices and right-click them to unhide them. The configured visibility list still applies.
 
-To provision this setting, set the top-level `visible_devices` array in each user's `%APPDATA%\com.tinkervalley.deskcast\settings.json`. Device identifiers also work.
+To provision this setting, set the top-level `visible_devices` array in each user's `%APPDATA%\deskcast\settings.json`. Device identifiers also work. DeskCast migrates existing Windows settings on launch and writes logs to `%LOCALAPPDATA%\deskcast\logs`.
 
 ```json
 {
@@ -38,12 +38,12 @@ The [Build DeskCast installer workflow](https://github.com/tinkervalley/deskcast
 
 ### Build locally
 
-Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, and MSYS2 UCRT64. DeskCast keeps the upstream sender protocol and sidecar layout.
+Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, .NET 10, and MSYS2 UCRT64. DeskCast keeps the upstream sender protocol and sidecar layout.
 
 1. Run `npm ci` from the repository root. Create `sender/.venv` with Python, install `sender/requirements-bootstrap.txt`, `sender/requirements.txt`, and `sender/requirements-build.txt` into it, then run `npm run build-sender`.
 2. Create `engine/runtime/bin` and build the mirror sender with `go build -trimpath -o engine/runtime/bin/open-airplay-sender.exe ./cmd/open-airplay`.
 3. From MSYS2 UCRT64, run `bash engine/stage-mirror-sender.sh` to stage FFmpeg and its dependencies.
-4. In PowerShell, run `./engine/stage-virtual-display.ps1` to stage the signed driver, then run `npm run build`. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis`.
+4. In PowerShell, run `./engine/stage-virtual-display.ps1` to stage the signed driver, then run `npm run build`. This publishes the native WinUI 3 panel and its Windows App SDK runtime into the bundle. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis`.
 
 ## Credits and license
 
