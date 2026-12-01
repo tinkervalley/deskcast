@@ -25,6 +25,10 @@ jobs:
           node-version: 24.22.1
           cache: npm
 
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -115,6 +119,11 @@ jobs:
           if ($setup.ExitCode -notin 0, 3010) {
             Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
             throw "DeskCast setup exited with code $($setup.ExitCode)."
+          }
+
+          $panel = Join-Path $env:ProgramFiles 'DeskCast/winui/DeskCast.Panel.exe'
+          if (-not (Test-Path -LiteralPath $panel -PathType Leaf)) {
+            throw 'The installer did not deploy the WinUI panel.'
           }
 
           $device = Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" |
