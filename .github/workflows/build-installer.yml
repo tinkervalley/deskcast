@@ -66,10 +66,6 @@ jobs:
         shell: msys2 {0}
         run: bash engine/stage-mirror-sender.sh
 
-      - name: Stage the signed virtual display driver
-        shell: pwsh
-        run: ./engine/stage-virtual-display.ps1
-
       - name: Build the NSIS installer
         run: npm run build
 
@@ -92,40 +88,19 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - name: Verify the silent installer registers the display driver
+      - name: Verify DeskCast installs without a virtual display driver
         shell: pwsh
         run: |
-          # Model a workstation whose administrator has approved the driver's publisher.
-          $signature = Get-AuthenticodeSignature 'engine/runtime/virtual-display/mttvdd.cat'
-          $signer = $signature.SignerCertificate
-          $expectedSigner = '69DFD3E1CBD49F039463EDFE4C0D876C1DC7FDCD3AEF08700A41355DC6C15FDB'
-          if ($signature.Status -ne 'Valid' -or $signer.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256) -ne $expectedSigner) {
-            throw 'Unexpected virtual display driver signer.'
+          $installers = @(Get-ChildItem installer -Filter '*-setup.exe' -File)
+          $setup = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "DeskCast setup exited with code $($setup.ExitCode)." }
+          $appDir = Join-Path $env:ProgramFiles 'DeskCast'
+          if (-not (Test-Path (Join-Path $appDir 'deskcast.exe') -PathType Leaf)) {
+            throw 'DeskCast.exe is missing after installation.'
           }
-          $publisherStore = [System.Security.Cryptography.X509Certificates.X509Store]::new('TrustedPublisher', 'LocalMachine')
-          $publisherStore.Open('ReadWrite')
-          try {
-            $publisherStore.Add($signer)
-          } finally {
-            $publisherStore.Dispose()
+          if (Test-Path (Join-Path $appDir 'engine/virtual-display')) {
+            throw 'The installer unexpectedly includes a virtual display driver.'
           }
-          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File | Select-Object -First 1
-          $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
-          Get-Content "$env:ProgramFiles/DeskCast/virtual-display-install.log" -ErrorAction SilentlyContinue
-          if ($setup.ExitCode -notin 0, 3010) {
-            Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
-            throw "DeskCast setup exited with code $($setup.ExitCode)."
-          }
-
           $device = Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" |
-            Where-Object { $_.HardwareID -contains 'Root\MttVDD' } | Select-Object -First 1
-          $driver = Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='DISPLAY'" |
-            Where-Object { $_.DeviceID -eq $device.PNPDeviceID } | Select-Object -First 1
-          if ($device) {
-            Write-Output "Device $($device.PNPDeviceID), status $($device.ConfigManagerErrorCode)."
-          }
-          if (-not $driver -or -not $driver.IsSigned) {
-            Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
-            throw 'No signed driver was found for the MttVDD display device.'
-          }
-          Write-Output "Registered MttVDD driver $($driver.DriverVersion) ($($driver.InfName))."
+            Where-Object { $_.HardwareID -contains 'Root\MttVDD' }
+          if ($device) { throw 'The installer unexpectedly registered a virtual display driver.' }
