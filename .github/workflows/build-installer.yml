@@ -29,6 +29,9 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Publish the WinUI panel
+        run: dotnet publish winui/DeskCast.Panel.csproj -c Release -r win-x64 -o winui/publish
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -140,3 +143,31 @@ jobs:
             throw "The MttVDD device uses an unexpected INF ($inf)."
           }
           Write-Output "Registered MttVDD as $($device.PNPDeviceID) ($inf, status $($device.ConfigManagerErrorCode))."
+
+      - name: Open the WinUI panel and verify profile migration
+        shell: pwsh
+        run: |
+          $roaming = [Environment]::GetFolderPath('ApplicationData')
+          $legacy = Join-Path $roaming 'com.tinkervalley.deskcast'
+          $profile = Join-Path $roaming 'deskcast/settings.json'
+          New-Item -ItemType Directory -Path $legacy -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $legacy 'settings.json') -Value '{"visible_devices":["CI migration test"]}'
+          $app = Start-Process -FilePath "$env:ProgramFiles/DeskCast/deskcast.exe" -PassThru
+          try {
+            $panel = $null
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              $panel = Get-Process 'DeskCast.Panel' -ErrorAction SilentlyContinue |
+                Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+              if ($panel -or $app.HasExited) { break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $panel) {
+              Get-Content "$env:LOCALAPPDATA/deskcast/logs/winui.log" -ErrorAction SilentlyContinue
+              throw 'The WinUI window did not open.'
+            }
+            if ((Get-Content -LiteralPath $profile -Raw | ConvertFrom-Json).visible_devices -notcontains 'CI migration test') {
+              throw 'The old settings were not migrated to the deskcast profile folder.'
+            }
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+          }
