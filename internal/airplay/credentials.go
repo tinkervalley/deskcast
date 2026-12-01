@@ -37,7 +37,7 @@ func DefaultCredentialsPath() string {
 		home, _ := os.UserHomeDir()
 		dir = filepath.Join(home, ".config")
 	}
-	return filepath.Join(dir, "open-airplay", "credentials.json")
+	return filepath.Join(dir, "deskcast", "credentials.json")
 }
 
 // Ed25519Keys reconstructs the key pair from saved credentials.

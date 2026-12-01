@@ -85,8 +85,13 @@ button.m-row:focus-visible, .m-row .x:focus-visible, .m-disp:focus-visible { out
 .m-row.m-add-none small { color: var(--oai-ink-2); }
 .m-add-btns { margin-top: 6px; }
 
-.m-displays { display: flex; gap: var(--oai-space-2); }
-.m-disp { flex: 1; border: 0; border-radius: var(--oai-radius-md); background: var(--oai-fill); padding: var(--oai-space-2); display: grid; gap: 6px; justify-items: center; font: inherit; font-size: var(--oai-text-sm); color: var(--oai-ink-2); }
+.m-displays { display: flex; flex-wrap: wrap; gap: var(--oai-space-2); }
+.m-virtual { display: grid; gap: var(--oai-space-2); }
+.m-virtual-size { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--oai-space-2); }
+.m-virtual-size label { display: grid; gap: var(--oai-space-1); font-size: var(--oai-text-sm); }
+.m-virtual-size input { width: 100%; }
+#visible-devices { resize: vertical; }
+.m-disp { flex: 1 0 80px; border: 0; border-radius: var(--oai-radius-md); background: var(--oai-fill); padding: var(--oai-space-2); display: grid; gap: 6px; justify-items: center; font: inherit; font-size: var(--oai-text-sm); color: var(--oai-ink-2); }
 .m-disp .scr { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--oai-radius-sm); background: var(--oai-fill-strong); display: grid; place-items: center; font: 600 var(--oai-text-lg)/1 var(--oai-font-rounded); color: var(--oai-ink-2); }
 .m-disp.on { background: var(--oai-accent-soft); color: var(--oai-accent); box-shadow: inset 0 0 0 1.5px var(--oai-accent); }
 .m-disp.on .scr { background: color-mix(in srgb, var(--oai-accent) 30%, transparent); color: var(--oai-accent); }
@@ -140,9 +145,7 @@ button.m-row:focus-visible, .m-row .x:focus-visible, .m-disp:focus-visible { out
 .oai-live.is-audio .volume .bar { flex: 1; height: 4px; border-radius: 2px; background: var(--oai-fill-strong); overflow: hidden; }
 .oai-live.is-audio .volume .bar i { display: block; height: 100%; background: var(--oai-ink-2); border-radius: 2px; }
 .oai-live.is-audio .bottom > .oai-btn.is-danger { margin-left: auto; }
-/* settings: options that belong to the row above, stacked rows with a full-width picker, Advanced */
-.sub-rows { margin-left: 14px; padding-left: 4px; border-left: 2px solid var(--oai-fill-strong); }
-.sub-rows .forget { margin: 0 0 4px 4px; font-size: var(--oai-text-sm); color: var(--oai-accent); }
+/* Stacked settings rows. */
 .oai-list-row.is-stacked { flex-direction: column; align-items: stretch; gap: 6px; }
 .oai-list-row.is-stacked .oai-input { width: 100%; text-align: left; font: inherit; }
 .advanced summary { list-style: none; cursor: default; justify-content: flex-start; gap: 4px; padding-top: 10px; }

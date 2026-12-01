@@ -2,7 +2,7 @@
 // panel passes to Add device.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPrefs, refresher, RELOAD_FAILED } = require("../../ui/prefs.js");
+const { createPrefs, refresher, visibleRows, RELOAD_FAILED } = require("../../ui/prefs.js");
 const AddDevice = require("../../ui/add-device.js");
 
 /** get_prefs (and added_device_remove) stand-ins; `prefsFail` makes get_prefs reject. */
@@ -46,6 +46,18 @@ test("a remove whose reload works redraws the new list and reports no problem", 
 test("at start, prefs that can't be read keep the defaults; after a change they reject", async () => {
   const store = createPrefs(shell({ prefsFail: true }).invoke);
   await store.load();
-  assert.deepEqual(store.values, { startAtLogin: false, addedDevices: [] });
+  assert.deepEqual(store.values, { startAtLogin: false, addedDevices: [], visibleDevices: [] });
   await assert.rejects(store.reload(), { message: RELOAD_FAILED });
+});
+
+test("visible devices match exact names, identifiers and addresses across both device sources", () => {
+  const rows = AddDevice.merge([
+    { name: "Conference Room", address: "192.168.1.20", identifier: "tv-one" },
+    { name: "Conference Room 2", address: "192.168.1.21", identifier: "tv-two" },
+  ], [{ host: "hall.local", name: "Hall" }]);
+  assert.deepEqual(visibleRows(rows, ["  conference room ", "HALL.local"]), [rows[0], rows[2]]);
+  assert.deepEqual(visibleRows(rows, ["tv-two"]), [rows[1]]);
+  assert.deepEqual(visibleRows(rows, ["192.168.1.20"]), [rows[0]]);
+  assert.deepEqual(visibleRows(rows, ["missing"]), []);
+  assert.deepEqual(visibleRows(rows, []), rows);
 });

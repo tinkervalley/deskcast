@@ -22,6 +22,8 @@ pub struct AppPrefs {
     pub mirror: MirrorOptions,
     /// Devices added by IP address or hostname, shown in Send to next to discovered ones.
     pub added_devices: Vec<AddedDevice>,
+    /// If non-empty, show only devices matching these names, identifiers, or addresses.
+    pub visible_devices: Vec<String>,
 }
 
 impl AppPrefs {
@@ -101,6 +103,7 @@ mod tests {
             receiving: Some(false),
             mirror: MirrorOptions { fps: Some(30), ..MirrorOptions::default() },
             added_devices: Vec::new(),
+            visible_devices: vec!["Conference Room".into()],
         };
         prefs.save(&path).unwrap();
         assert_eq!(AppPrefs::load(&path, "IGNORED"), prefs);

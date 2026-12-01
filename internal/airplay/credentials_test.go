@@ -12,7 +12,7 @@ import (
 func TestDefaultCredentialsPathUsesOpenAirPlayDirectory(t *testing.T) {
 	configRoot := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configRoot)
-	want := filepath.Join(configRoot, "open-airplay", "credentials.json")
+	want := filepath.Join(configRoot, "deskcast", "credentials.json")
 	if got := DefaultCredentialsPath(); got != want {
 		t.Fatalf("DefaultCredentialsPath() = %q, want %q", got, want)
 	}

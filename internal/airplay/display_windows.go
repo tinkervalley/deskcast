@@ -3,6 +3,7 @@
 package airplay
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"syscall"
@@ -26,6 +27,9 @@ const (
 	dxgiGetAdapterSlot    = 7
 	dxgiEnumOutputsSlot   = 7
 	dxgiOutputGetDescSlot = 7
+	dxgiEnumAdaptersSlot  = 7
+	// Keep the default adapter's existing indices and reserve higher ranges for other adapters.
+	displayOutputsPerAdapter = 1 << 16
 )
 
 type winRect struct {
@@ -62,6 +66,9 @@ var (
 	procGetMonitorInfoW   = user32DLL.NewProc("GetMonitorInfoW")
 	d3d11DLL              = windows.NewLazySystemDLL("d3d11.dll")
 	procD3D11CreateDevice = d3d11DLL.NewProc("D3D11CreateDevice")
+	procCreateDXGIFactory = windows.NewLazySystemDLL("dxgi.dll").NewProc("CreateDXGIFactory1")
+	iidDXGIFactory1       = windows.GUID{Data1: 0x770aae78, Data2: 0xf26f, Data3: 0x4dba, Data4: [8]byte{0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}}
+	errNoAttachedDisplays = errors.New("default D3D11 adapter reported no attached desktop outputs")
 	iidDXGIDevice         = windows.GUID{
 		Data1: 0x54ec77fa,
 		Data2: 0x1377,
@@ -70,9 +77,8 @@ var (
 	}
 )
 
-// ListDisplays enumerates attached outputs of the default hardware D3D11
-// device, matching FFmpeg ddagrab's default device and EnumOutputs order.
-// Outputs on other adapters are not addressable by that capture backend.
+// ListDisplays keeps the default adapter's output indices and adds attached
+// outputs on other adapters, such as some indirect virtual displays.
 func ListDisplays() ([]Display, error) {
 	if err := procD3D11CreateDevice.Find(); err != nil {
 		return nil, fmt.Errorf("load D3D11CreateDevice: %w", err)
@@ -106,7 +112,60 @@ func ListDisplays() ([]Display, error) {
 	}
 	defer adapter.release()
 
-	return listDXGIDisplays(adapter, monitorIsPrimary)
+	displays, err := listDXGIDisplays(adapter, monitorIsPrimary)
+	if err != nil && !errors.Is(err, errNoAttachedDisplays) {
+		return nil, err
+	}
+	displays, extraErr := appendAdapterDisplays(displays)
+	if len(displays) == 0 {
+		if extraErr != nil {
+			return nil, extraErr
+		}
+		return nil, errNoAttachedDisplays
+	}
+	return displays, nil
+}
+
+func appendAdapterDisplays(displays []Display) ([]Display, error) {
+	if err := procCreateDXGIFactory.Find(); err != nil {
+		return displays, err
+	}
+	var factory *displayCOMObject
+	hr, _, _ := procCreateDXGIFactory.Call(uintptr(unsafe.Pointer(&iidDXGIFactory1)), uintptr(unsafe.Pointer(&factory)))
+	factory, err := checkedDisplayCOMObject("CreateDXGIFactory1", hr, factory)
+	if err != nil {
+		return displays, err
+	}
+	defer factory.release()
+
+	seen := make(map[string]bool, len(displays))
+	for _, display := range displays {
+		seen[display.Name] = true
+	}
+	for index := 0; index < 32766; index++ {
+		var adapter *displayCOMObject
+		hr, _, _ := syscall.SyscallN(factory.vtable[dxgiEnumAdaptersSlot],
+			uintptr(unsafe.Pointer(factory)), uintptr(index), uintptr(unsafe.Pointer(&adapter)))
+		runtime.KeepAlive(factory)
+		if uint32(hr) == dxgiErrorNotFound {
+			adapter.release()
+			break
+		}
+		adapter, err := checkedDisplayCOMObject("IDXGIFactory.EnumAdapters", hr, adapter)
+		if err != nil {
+			return displays, err
+		}
+		outputs, _ := listDXGIDisplays(adapter, monitorIsPrimary)
+		adapter.release()
+		for _, display := range outputs {
+			if !seen[display.Name] && display.Index < displayOutputsPerAdapter {
+				display.Index += (index + 1) * displayOutputsPerAdapter
+				displays = append(displays, display)
+				seen[display.Name] = true
+			}
+		}
+	}
+	return displays, nil
 }
 
 func (object *displayCOMObject) release() {
@@ -194,7 +253,7 @@ func listDXGIDisplays(adapter *displayCOMObject, isPrimary func(uintptr) (bool, 
 		})
 	}
 	if len(displays) == 0 {
-		return nil, fmt.Errorf("default D3D11 adapter reported no attached desktop outputs")
+		return nil, errNoAttachedDisplays
 	}
 	return displays, nil
 }

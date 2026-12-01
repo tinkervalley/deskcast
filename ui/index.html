@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>open-airplay</title>
+  <title>DeskCast</title>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="components.css">
   <link rel="stylesheet" href="app.css">
@@ -55,11 +55,10 @@
   </svg>
 
   <!-- The tray panel: the app's only window. Regions are filled by app.js. -->
-  <section class="oai-popover" id="panel" aria-label="open-airplay">
+  <section class="oai-popover" id="panel" aria-label="DeskCast">
     <header class="oai-popover-head" id="panel-head">
       <svg class="oai-app-icon"><use href="#i-app"/></svg>
-      <div class="oai-tt"><div class="oai-t">AirPlay Receiver</div><div class="oai-s" id="pop-sub">Starting…</div></div>
-      <label class="oai-hit" id="rx-switch-hit" title="Turn on receiving"><input type="checkbox" class="oai-switch" id="rx-switch" aria-label="Receiving"></label>
+      <div class="oai-tt"><div class="oai-t">DeskCast</div></div>
     </header>
     <!-- Sub-pages (settings, a device) swap the home header for this one: back, an icon, a title over a subtitle. -->
     <header class="oai-popover-head is-sub" id="panel-subhead" hidden>
@@ -71,34 +70,18 @@
     <header class="oai-popover-head is-sub" id="send-head" hidden></header>
     <div class="oai-popover-body" id="pop-body">
       <div id="pop-content">
-        <div class="region-error" id="r-switch-error" hidden></div>
-
-        <div class="pop-page" id="page-home">
-          <div id="r-notice"></div>
-          <div id="r-status"></div>
-          <div id="r-findings"></div>
-          <div class="oai-sep"></div>
-          <div id="r-devices"></div>
-        </div>
+        <div class="pop-page" id="page-home"><div id="r-devices"></div></div>
 
         <div class="pop-page" id="page-settings" hidden>
-          <form class="settings-form" autocomplete="off">
-            <label class="oai-list-row"><span class="oai-grow"><span>Name</span><small class="oai-sub" style="display:block">Shown in Screen Mirroring</small></span><input class="oai-input" data-set="name" required maxlength="63"></label>
-            <label class="oai-list-row"><span class="oai-grow"><span>Require a PIN</span><small class="oai-sub" style="display:block">Every new connection enters a code</small></span><input type="checkbox" class="oai-switch" data-set="pin_mode"></label>
-            <div class="sub-rows" id="pin-options">
-              <label class="oai-list-row"><span class="oai-grow"><span>Remember devices</span><small class="oai-sub" style="display:block">Ask each device for the code only once</small></span><input type="checkbox" class="oai-switch" data-set="remember_pin"></label>
-              <button type="button" class="oai-ghost forget" data-action="forget-paired">Forget remembered devices</button>
-            </div>
-            <label class="oai-list-row is-stacked"><span>Speaker</span><select class="oai-input" data-set="speaker" aria-label="Speaker"></select></label>
-            <label class="oai-list-row"><span class="oai-grow"><span>Start at login</span><small class="oai-sub" style="display:block">Open quietly in the tray when you sign in</small></span><input type="checkbox" class="oai-switch" data-pref="startAtLogin"></label>
-            <div id="r-blocked"></div>
-            <details class="advanced" id="advanced">
-              <summary class="oai-list-label">Advanced <svg><use href="#i-chev"/></svg></summary>
-              <label class="oai-list-row"><span class="oai-grow"><span>YouTube videos <span class="beta">Beta</span></span><small class="oai-sub" style="display:block">Play videos sent from the YouTube app</small></span><input type="checkbox" class="oai-switch" data-set="video_links"></label>
-              <label class="oai-list-row is-stacked"><span>When another device connects</span><select class="oai-input" data-set="switch_to_new"><option value="">Keep the current one</option><option value="1">Switch to the new one</option></select></label>
-              <label class="oai-list-row"><span class="oai-grow"><span>High-efficiency video</span><small class="oai-sub" style="display:block">Turn on if a newer iPhone can't connect</small></span><input type="checkbox" class="oai-switch" data-set="h265"></label>
-            </details>
-            <div class="status-line" id="r-settings-status"></div>
+          <label class="oai-list-row"><span class="oai-grow"><span>Start at login</span><small class="oai-sub" style="display:block">Open quietly in the tray when you sign in</small></span><input type="checkbox" class="oai-switch" id="start-at-login" data-pref="startAtLogin"></label>
+          <form class="settings-form" id="visibility-form">
+            <label class="oai-list-row is-stacked">
+              <span>Visible devices</span>
+              <textarea id="visible-devices" class="oai-input" rows="4" spellcheck="false" aria-describedby="visible-devices-help"></textarea>
+              <small class="oai-sub" id="visible-devices-help">Enter one device name or address per line. Leave blank to show all devices.</small>
+            </label>
+            <div class="oai-list-row"><button class="oai-btn" data-action="save-visible-devices" type="submit">Save</button></div>
+            <div class="status-line" id="r-settings-status" role="status"></div>
           </form>
         </div>
 

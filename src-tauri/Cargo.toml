@@ -1,7 +1,7 @@
 [package]
-name = "open-airplay"
+name = "deskcast"
 version = "0.1.2"
-description = "Open-source AirPlay receiver and sender with a shell that behaves"
+description = "Send a Windows display or media to AirPlay devices"
 license = "GPL-3.0-only"
 edition = "2021"
 
@@ -20,7 +20,6 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 mdns-sd = "0.21.5"
-base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 # Cast pairings in Credential Manager. Windows only: elsewhere keyring would fall back to a store that keeps nothing.

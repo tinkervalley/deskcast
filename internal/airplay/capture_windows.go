@@ -74,7 +74,7 @@ func validateWindowsDisplayIndex(displays []Display, index int) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("display index %d is not an attached output on the default D3D11 adapter (use -list-displays to see available indices)", index)
+	return fmt.Errorf("display index %d is not an attached output (use -list-displays to see available indices)", index)
 }
 
 func buildWindowsFFmpegArgs(cfg CaptureConfig) ([]string, error) {
@@ -93,8 +93,10 @@ func buildWindowsFFmpegArgs(cfg CaptureConfig) ([]string, error) {
 	if cfg.ShowCursor {
 		drawMouse = 1
 	}
+	adapter := cfg.DisplayIndex/displayOutputsPerAdapter - 1
+	output := cfg.DisplayIndex % displayOutputsPerAdapter
 	input := strings.Join([]string{
-		"ddagrab=output_idx=" + strconv.Itoa(cfg.DisplayIndex),
+		"ddagrab=output_idx=" + strconv.Itoa(output),
 		"draw_mouse=" + strconv.Itoa(drawMouse),
 		"framerate=" + strconv.Itoa(fps),
 		"output_fmt=8bit",
@@ -139,12 +141,14 @@ func buildWindowsFFmpegArgs(cfg CaptureConfig) ([]string, error) {
 		"-hide_banner",
 		"-loglevel", "warning",
 		"-nostdin",
-		"-f", "lavfi",
-		"-i", input,
-		"-vf", strings.Join(filters, ","),
-		"-an",
-		"-c:v", encoder,
 	}
+	if adapter >= 0 {
+		args = append(args, "-init_hw_device", fmt.Sprintf("d3d11va=desktop:%d", adapter),
+			"-filter_hw_device", "desktop", "-filter_complex", input+","+strings.Join(filters, ","))
+	} else {
+		args = append(args, "-f", "lavfi", "-i", input, "-vf", strings.Join(filters, ","))
+	}
+	args = append(args, "-an", "-c:v", encoder)
 	args = append(args, encoderArgs...)
 	args = append(args,
 		"-b:v", fmt.Sprintf("%dk", bitrate),

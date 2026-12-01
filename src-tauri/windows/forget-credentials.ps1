@@ -1,13 +1,13 @@
 # Deletes the current user's Windows Credential Manager entries whose names start with any of the
 # given prefixes. The uninstaller runs it when the user ticks "Also delete my settings and saved
-# pairings": open-airplay-cast: (cast pairings) and open-airplay: (the mirror sender's pairings).
+# pairings": deskcast-cast: (cast pairings) and deskcast: (the mirror sender's pairings).
 # Prints one line per prefix (counts, never the entries themselves). The exit code says what is left
 # (see Get-ExitCode), so the uninstaller can tell the user: entries it couldn't delete, or, when the
 # uninstall runs as another account than the one signed in, that the signed-in user's data stayed.
 # Tests dot-source this file (tests/installer/forget-credentials.tests.ps1) and pass a fake -Native.
-#   forget-credentials.ps1 -AppId org.openairplay.app open-airplay-cast: open-airplay:
+#   forget-credentials.ps1 -AppId com.tinkervalley.deskcast deskcast-cast: deskcast:
 [CmdletBinding(PositionalBinding = $false)]
-param([string]$AppId = 'org.openairplay.app', [Parameter(ValueFromRemainingArguments = $true)][string[]]$Prefix)
+param([string]$AppId = 'com.tinkervalley.deskcast', [Parameter(ValueFromRemainingArguments = $true)][string[]]$Prefix)
 
 $ERROR_NOT_FOUND = 1168
 
@@ -57,7 +57,7 @@ function Remove-SavedCredentials {
   $lines = @()
   $failed = $false
   foreach ($p in $Prefix) {
-    # The filter's * matches only after the whole prefix, so "open-airplay:*" never matches "open-airplay-cast:...".
+    # The filter's * matches only after the whole prefix, so "deskcast:*" never matches "deskcast-cast:...".
     $found = $Native.Enumerate("$p*")
     if ($found.Error -ne 0 -and $found.Error -ne $ERROR_NOT_FOUND) {
       $lines += "$p couldn't list the saved entries (error $($found.Error))"
@@ -106,13 +106,13 @@ function Get-AccountNotice {
   if (-not $Desktop) {
     return "Removed the settings and saved pairings of $Running, the account running this uninstall. " +
       "The account signed in couldn't be identified, so other accounts' settings and saved pairings may remain. " +
-      "To remove them, sign in as that account and delete the open-airplay entries in Control Panel > " +
+      "To remove them, sign in as that account and delete the deskcast entries in Control Panel > " +
       "Credential Manager > Windows Credentials and the $AppId folders in %APPDATA% and %LOCALAPPDATA%."
   }
   if ($Desktop -eq $Running) { return '' }  # -eq ignores case
   return "Removed the settings and saved pairings of $Running, the account that approved this uninstall. " +
     "$Desktop's settings and saved pairings were not removed. To remove them, sign in as $Desktop and delete " +
-    "the open-airplay entries in Control Panel > Credential Manager > Windows Credentials and the $AppId " +
+    "the deskcast entries in Control Panel > Credential Manager > Windows Credentials and the $AppId " +
     "folders in %APPDATA% and %LOCALAPPDATA%."
 }
 
@@ -129,6 +129,6 @@ if ($MyInvocation.InvocationName -ne '.') {
   $notice = Get-AccountNotice -Running $running -Desktop (Get-DesktopUser) -AppId $AppId
   if ($notice) { $notice }
   $result.Lines
-  if ($result.Failed) { "Remove the rest in Control Panel > Credential Manager > Windows Credentials (entries named open-airplay)." }
+  if ($result.Failed) { "Remove the rest in Control Panel > Credential Manager > Windows Credentials (entries named deskcast)." }
   exit (Get-ExitCode -Failed $result.Failed -Notice $notice)
 }

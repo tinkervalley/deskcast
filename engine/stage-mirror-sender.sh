@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Stages what "Mirror screen" needs into the installer's runtime, next to the receiver engine:
+# Stages what "Mirror screen" needs into the installer's runtime:
 #   engine/runtime/bin/open-airplay-sender.exe   the Go mirror sender (cmd/open-airplay), run with -stdio
 #   engine/runtime/bin/ffmpeg.exe                MSYS2 UCRT64 FFmpeg, which has the ddagrab capture filter
 #   + any DLL ffmpeg needs that the engine runtime doesn't already ship (a handful; most are shared)
 # The app puts engine/bin first on the sender's PATH, which is how the sender finds ffmpeg.
-# Run in an MSYS2 UCRT64 shell after stage-runtime.sh, once the sender is built with Windows Go
+# Run in an MSYS2 UCRT64 shell once the sender is built with Windows Go
 # (from the repo root, in PowerShell or Git Bash; Go misbehaves inside MSYS2 shells):
 #   go build -trimpath -ldflags "-s -w" -o engine/runtime/bin/open-airplay-sender.exe ./cmd/open-airplay
 set -euo pipefail
@@ -15,8 +15,6 @@ export PATH="/ucrt64/bin:/usr/bin:$PATH"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/runtime/bin"
 SENDER="$OUT/open-airplay-sender.exe"
-
-[ -d "$OUT" ] || { echo "missing $OUT: run build-engine.sh (or stage-runtime.sh) first" >&2; exit 1; }
 
 # 1. The sender, built beforehand (see above).
 [ -f "$SENDER" ] || { echo "missing $SENDER: build it first (see the header of this script)" >&2; exit 1; }

@@ -27,7 +27,6 @@ async function savePrefs() {
 
 // ---------- state ----------
 const ui = {
-  status: { seq: 0, running: false },
   page: "home",             // "home" | "settings" | "cast" | "add-device"
   target: null,
   devices: [],
@@ -36,64 +35,11 @@ const ui = {
   scanError: null,
   lastScan: 0,              // when the device list was last refreshed (ms)
   panelSeen: false,         // the panel has been shown this run; until then nothing scans
+  preferencesReady: false,
   busy: new Set(),          // actions in flight; only their own controls show busy
   errors: {},               // action -> plain message shown next to its control
-  findings: [],
-  mirrorSince: null,
   settingsNote: null,       // { ok, text } under the settings form
-  art: { id: null, url: null }, // the cover art shown, by the status's art number
-  speakers: [],             // the PC's sound outputs: [{ id, name }]
 };
-
-// The header says the status once; the body never repeats it.
-const HEADER = { stopped: "Off", starting: "Starting…", ready: "Ready", connecting: "Connecting…", audio: "Playing audio", pin: "Enter the code", restarting: "Restarting…", error: "Needs attention" };
-const LIVE_HEADER = { mirroring: "Mirroring from", audio: "Playing audio from", video: "Playing video from" };
-
-// ---------- receiver phase ----------
-// The shell sends `phase`; otherwise derive it the same way from the raw fields.
-function phaseOf(s) {
-  if (s.phase) return s.phase;
-  if (s.pin) return "pin";
-  if (s.connections > 0) return s.last_device ? "mirroring" : "connecting";
-  if (s.running && s.advertised) return "ready";
-  if (s.running) return "starting";
-  if (s.last_error) return "error";
-  return "stopped";
-}
-const nameOf = (s) => (s.settings && s.settings.name) || "this PC";
-const deviceOf = (s) => (s.last_device ? s.last_device.replace(/ \(.*\)$/, "") : null);
-const isOn = (phase) => phase !== "stopped" && phase !== "error";
-const inSession = (phase) => phase === "connecting" || phase === "mirroring" || phase === "audio" || phase === "video" || phase === "pin";
-const capitalise = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-
-/** Takes a status snapshot unless it's older than the one shown (pushes and replies can cross). */
-function acceptStatus(s) {
-  if (!s || (s.seq || 0) < (ui.status.seq || 0)) return false;
-  ui.status = s;
-  return true;
-}
-
-/** The saved receiver settings, every field filled in. */
-function currentSettings() {
-  const s = ui.status.settings || {};
-  return {
-    name: s.name || "",
-    pin_mode: !!s.pin_mode,
-    h265: !!s.h265,
-    remember_pin: !!s.remember_pin,
-    video_links: !!s.video_links,
-    switch_to_new: !!s.switch_to_new,
-    blocked: s.blocked || [],
-    speaker: s.speaker || null,
-  };
-}
-
-function elapsed(since) {
-  const t = Math.max(0, Math.floor((Date.now() - (since || Date.now())) / 1000));
-  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
-  const mm = String(m).padStart(2, "0"), ss = String(sec).padStart(2, "0");
-  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-}
 
 function deviceIcon(d) {
   // No services at all: added by address and never answered a cast scan, so it's offered for mirroring.
@@ -108,7 +54,7 @@ const isSpeaker = (d) => deviceIcon(d) === "i-speaker";
 const friendlyType = (d) => (d.model && !/^[A-Za-z]+\d+,\d+$/.test(d.model) && !/unknown/i.test(d.model) ? d.model : deviceKind(d));
 const canCast = (d) => d.services.includes("AirPlay") || d.services.includes("RAOP");
 /** The Send to rows: scanned devices, joined with devices added by address when that code is present. */
-const sendRows = () => (window.AddDevice ? AddDevice.merge(ui.devices, prefs.addedDevices) : ui.devices);
+const sendRows = () => OapPrefs.visibleRows(AddDevice.merge(ui.devices, prefs.addedDevices), prefs.visibleDevices);
 /** A row's state line: what's being sent to it, else how it was added, else its type. */
 function rowSub(d) {
   const mirror = OapMirror.rowStatus(d.address);
@@ -117,10 +63,6 @@ function rowSub(d) {
   if (live) return { html: live.kind === "busy" ? `<span class="oai-spinner is-small"></span>${esc(live.text)}` : `<span class="oai-dot is-live"></span>${esc(live.text)}`, cls: live.kind === "busy" ? "is-busy" : "is-live" };
   return { html: esc(d.added ? "Added by address" : friendlyType(d)), cls: "" };
 }
-
-// Busy and disabled states are applied by syncBusy(), not baked into region markup.
-const btn = (name, label, cls = "") => `<button class="oai-btn ${cls}" data-action="${name}">${esc(label)}</button>`;
-const errorLine = (action) => (ui.errors[action] ? `<p class="inline-error" role="alert">${esc(ui.errors[action])}</p>` : "");
 
 // ---------- regions ----------
 const shown = new Map();
@@ -132,92 +74,10 @@ function patch(id, html) {
   return true;
 }
 
-function noticeHtml() {
-  const n = ui.status.notice;
-  if (!n) return "";
-  return `<div class="oai-banner is-info"><p class="oai-grow">${esc(n)}</p><button class="oai-icon-btn is-small" data-action="dismiss-notice" aria-label="Dismiss" title="Dismiss">${use("i-x")}</button></div>${errorLine("dismiss-notice")}`;
-}
-
-/** The "Playing audio" card: what's playing, the phone's volume, its controls and Disconnect. */
-function audioHtml(s) {
-  const a = s.audio || {};
-  const art = ui.art.url && ui.art.id === a.art ? `<img src="${esc(ui.art.url)}" alt="">` : use("i-music");
-  const title = a.title || (a.playing ? "Playing" : "Nothing playing");
-  const detail = [a.artist, a.album].filter(Boolean).join(" — ");
-  const ctl = (cmd, icon, label) => `<button class="oai-btn is-icon" data-action="control:${cmd}" aria-label="${label}" title="${label}">${use(icon)}</button>`;
-  const controls = s.can_control ? `<div class="controls">${ctl("previous", "i-prev", "Previous")}${ctl("play_pause", "i-playpause", "Play or pause")}${ctl("next", "i-next", "Next")}</div>` : "";
-  const volume = s.volume == null ? "" : `<div class="volume" role="meter" aria-label="Volume on the phone" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${s.volume}" title="Volume: ${s.volume}% (change it on the phone)">${use("i-volume")}<span class="bar"><i style="width:${s.volume}%"></i></span></div>`;
-  const controlError = ["previous", "play_pause", "next"].map((c) => errorLine("control:" + c)).join("");
-  return `<div class="oai-live is-audio"><div class="oai-media"><span class="oai-art">${art}</span><div><b>${esc(title)}</b>${detail ? `<small>${esc(detail)}</small>` : ""}</div></div><div class="bottom">${controls}${volume}${btn("disconnect", "Disconnect", "is-danger is-small")}</div>${controlError}${errorLine("disconnect")}</div>`;
-}
-
-// The receive block: a dot (or a spinner while something is happening) next to one sentence and a hint.
-const rxBlock = (lead, text, hint) => `<div class="oai-rx">${lead}<div>${text}<small>${hint}</small></div></div>`;
-const DOT_ON = '<span class="oai-dot is-live"></span>', DOT_OFF = '<span class="oai-dot"></span>', SPINNER = '<span class="oai-spinner is-small"></span>';
-
-function statusHtml() {
-  const s = ui.status, phase = phaseOf(s), name = `<b>${esc(nameOf(s))}</b>`, device = esc(deviceOf(s) || "An iPhone");
-  const phone = `<span class="oai-art">${use("i-phone")}</span>`;
-  // Only a device that said who it is can be blocked.
-  const block = s.device_id ? `<button class="oai-ghost block-link" data-action="block">Block this device</button>${errorLine("block")}` : "";
-  switch (phase) {
-    case "starting":
-      return rxBlock(SPINNER, `Getting ready to receive as ${name}`, "This takes a few seconds.");
-    case "ready":
-      return rxBlock(DOT_ON, `Ready to receive as ${name}`, "On your iPhone, open Control Center → Screen Mirroring, or pick it as the speaker to play music.");
-    case "connecting":
-      return `<div class="oai-live"><div class="oai-media">${phone}<div><b>${device}</b><small>The video window opens in a moment.</small></div></div>${btn("disconnect", "Disconnect", "is-danger is-wide")}${errorLine("disconnect")}</div>${block}`;
-    case "mirroring":
-      // The clock's text is filled in by tick(), outside the compared markup.
-      return `<div class="oai-live"><div class="oai-media">${phone}<div><b>${device}</b><small class="is-live"><span class="oai-pulse"></span><span data-elapsed></span></small></div></div><div class="oai-btns">${btn("show-video", "Show video")}${btn("disconnect", "Disconnect", "is-danger")}</div>${errorLine("show-video")}${errorLine("disconnect")}</div>${block}`;
-    case "audio":
-      return audioHtml(s) + block;
-    case "video": {
-      // A YouTube video the phone sent: the same card as mirroring, once the first frame is in.
-      const playing = !!s.video;
-      const sub = playing ? '<small class="is-live"><span class="oai-pulse"></span><span data-elapsed></span></small>' : "<small>Loading the video…</small>";
-      const show = playing ? btn("show-video", "Show video") : "";
-      return `<div class="oai-live"><div class="oai-media">${phone}<div><b>${device}</b>${sub}</div></div><div class="oai-btns">${show}${btn("disconnect", "Disconnect", "is-danger")}</div>${errorLine("show-video")}${errorLine("disconnect")}</div>${block}`;
-    }
-    case "pin": {
-      const digits = String(s.pin).split("").map((d) => `<span>${esc(d)}</span>`).join("");
-      return `<div class="oai-code"><h4>Enter this code on ${device}</h4><div class="oai-digits">${digits}</div><button class="oai-ghost" data-action="disconnect">Disconnect</button>${errorLine("disconnect")}</div>${block}`;
-    }
-    case "restarting": {
-      const why = s.restart_reason ? `${esc(capitalise(s.restart_reason))}, so receiving is restarting.` : "Receiving is restarting.";
-      return rxBlock(SPINNER, why, `${name} will be back in a moment.`);
-    }
-    case "error":
-      return `<div class="oai-banner is-bad">${use("i-warn")}<div class="oai-grow">${esc(s.last_error || `iPhones can't see ${nameOf(s)} right now.`)}<div class="oai-mini">Turn receiving back on to retry.</div></div></div>`;
-    default:
-      return rxBlock(DOT_OFF, `iPhones can't see ${name}`, "Turn on receiving to mirror an iPhone or play music here.");
-  }
-}
-
-function findingsHtml() {
-  const card = (f) => {
-    switch (f.kind) {
-      case "public_network":
-        return [`Windows treats “${esc(f.network)}” as a public network, so iPhones may not find this PC.`, "fix:public_network", btn("fix:public_network", "Open network settings", "is-small")];
-      case "firewall_blocks":
-        return ["Windows Firewall is blocking open-airplay, so iPhones can't connect. Windows will ask for permission.", "fix:firewall_blocks", btn("fix:firewall_blocks", "Allow in Windows Firewall", "is-small is-primary")];
-      case "guest_network":
-        return [`“${esc(f.network)}” looks like a guest Wi-Fi. Guest networks often stop devices from seeing each other; if your iPhone can't find this PC, put both on your main Wi-Fi.`, null, ""];
-      case "other_receiver":
-        return [`${esc(f.name)} is also running and may take the connection. Quit it if your iPhone connects to the wrong one.`, null, ""];
-      default:
-        return null;
-    }
-  };
-  const items = ui.findings.map(card).filter(Boolean).map(([text, action, button]) =>
-    `<div class="oai-banner doctor">${use("i-warn")}<div class="oai-grow"><p>${text}</p>${button ? `<div class="oai-btn-row">${button}</div>` : ""}${action ? errorLine(action) : ""}</div></div>`);
-  if (!items.length && !ui.errors["doctor-check"]) return "";
-  return `<div class="doctor-list">${items.join("")}<button class="oai-ghost recheck" data-action="doctor-check">Check again</button>${errorLine("doctor-check")}</div>`;
-}
-
 function devicesEmptyText() {
   if (ui.scanning) return '<span class="oai-spinner is-small"></span>Searching…';
   if (ui.scanError) return esc(ui.scanError);
+  if (prefs.visibleDevices.length && ui.scanned) return "No devices match your visibility list.";
   return ui.scanned ? "No AirPlay devices found on this network." : "Looking for Apple TVs and speakers…";
 }
 
@@ -242,22 +102,8 @@ function sendHeadHtml() {
 
 /** What the sub-page header shows: an icon, a title and a subtitle. Home has its own header; a device page has send-head. */
 function subHead() {
-  if (ui.page === "settings") return { icon: "i-gear", title: "Settings", sub: "AirPlay Receiver" };
+  if (ui.page === "settings") return { icon: "i-gear", title: "Settings", sub: "" };
   return null;
-}
-
-function blockedHtml() {
-  const list = currentSettings().blocked;
-  if (!list.length) return "";
-  const rows = list.map((d) => `<div class="oai-list-row"><span class="oai-grow"><span>${esc(d.name || d.id)}</span></span><button type="button" class="oai-btn is-small" data-action="unblock" data-id="${esc(d.id)}">Unblock</button></div>`).join("");
-  return `<div class="oai-list-label">Blocked devices</div>${rows}`;
-}
-
-/** The Speaker choices: the Windows default, the PC's outputs, and a saved one that is unplugged. */
-function speakerOptions(saved) {
-  const options = [["", "Windows default"], ...ui.speakers.map((sp) => [sp.id, sp.name])];
-  if (saved && !ui.speakers.some((sp) => sp.id === saved)) options.push([saved, "A speaker that isn't connected"]);
-  return options.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join("");
 }
 
 /** The Mirror sheet's header: back to where it was opened from, and what mirroring is doing. */
@@ -270,69 +116,18 @@ function mirrorHeadHtml() {
 const mirrorTargets = () => sendRows().filter((d) => !isSpeaker(d) && d.address)
   .map((d) => ({ ip: d.address, port: d.port ?? null, name: d.name, type: friendlyType(d), icon: deviceIcon(d) }));
 
-/** Copies saved values into the static settings inputs, except the one being edited. */
-function syncSettingsInputs() {
-  const s = currentSettings();
-  const set = (sel, apply) => {
-    const el = document.querySelector(sel);
-    if (el && el !== document.activeElement) apply(el);
-  };
-  set('[data-set="name"]', (el) => { el.value = s.name; });
-  set('[data-set="pin_mode"]', (el) => { el.checked = s.pin_mode; });
-  set('[data-set="remember_pin"]', (el) => { el.checked = s.remember_pin; });
-  set('[data-set="h265"]', (el) => { el.checked = s.h265; });
-  set('[data-set="video_links"]', (el) => { el.checked = s.video_links; });
-  set('[data-set="switch_to_new"]', (el) => { el.value = s.switch_to_new ? "1" : ""; });
-  set('[data-set="speaker"]', (el) => {
-    const html = speakerOptions(s.speaker);
-    if (el.dataset.options !== html) { el.innerHTML = html; el.dataset.options = html; }
-    el.value = s.speaker || "";
-  });
-  set('[data-pref="startAtLogin"]', (el) => { el.checked = prefs.startAtLogin; });
-  // The PIN's options show only with a PIN; "Forget" only while devices are remembered.
-  $("pin-options").hidden = !s.pin_mode;
-  document.querySelector('[data-action="forget-paired"]').hidden = !s.remember_pin;
-}
-
 function syncBusy() {
   document.querySelectorAll("[data-action]").forEach((el) => {
     const busy = ui.busy.has(el.dataset.action);
     el.classList.toggle("is-busy", busy && el.classList.contains("oai-btn"));
     el.disabled = busy;
   });
-  // The switch is only busy while turning receiving on or off.
-  $("rx-switch").disabled = ui.busy.has("start") || ui.busy.has("stop");
-  document.querySelectorAll("[data-set]").forEach((el) => { el.disabled = ui.busy.has("save-settings"); });
-}
-
-function tick() {
-  if (!ui.mirrorSince) return;
-  document.querySelectorAll("[data-elapsed]").forEach((el) => {
-    const text = elapsed(ui.mirrorSince);
-    if (el.textContent !== text) el.textContent = text;
-  });
 }
 
 function render() {
-  const s = ui.status, phase = phaseOf(s);
-  if (phase === "mirroring" || (phase === "video" && s.video)) ui.mirrorSince = s.mirroring_since_ms || ui.mirrorSince || Date.now();
-  else ui.mirrorSince = null;
-
-  const sub = LIVE_HEADER[phase] ? `${LIVE_HEADER[phase]} ${deviceOf(s) || "an iPhone"}` : HEADER[phase];
-  loadArt(s);
-  if ($("pop-sub").textContent !== sub) $("pop-sub").textContent = sub;
-  const sw = $("rx-switch");
-  if (sw.checked !== isOn(phase)) sw.checked = isOn(phase);
-  const tip = isOn(phase) ? "Turn off receiving" : "Turn on receiving";
-  if ($("rx-switch-hit").title !== tip) $("rx-switch-hit").title = tip;
-  const switchError = ui.errors.start || ui.errors.stop || "";
-  const swErr = $("r-switch-error");
-  swErr.hidden = !switchError;
-  if (swErr.textContent !== switchError) swErr.textContent = switchError;
-
   if (ui.page === "cast" && !ui.target) ui.page = "home";
   for (const page of ["home", "settings", "cast", "mirror", "add-device"]) $("page-" + page).hidden = ui.page !== page;
-  // Sub-pages swap the home header (and its switch) for back, an icon and a title, and drop the footer.
+  // Sub-pages swap the home header for back, an icon and a title, and drop the footer.
   // Send pages (a device page, the Mirror sheet) have their own header, send-head. The Add a device form carries its own header.
   const sendPage = ui.page === "cast" || ui.page === "mirror", head = subHead();
   $("panel-head").hidden = sendPage || !!head || ui.page === "add-device";
@@ -346,15 +141,12 @@ function render() {
   }
 
   if (ui.page === "home") {
-    patch("r-notice", noticeHtml());
-    patch("r-status", statusHtml());
-    patch("r-findings", findingsHtml());
     patch("r-devices", devicesHtml());
   } else if (ui.page === "settings") {
-    const note = ui.settingsNote || (s.settings_pending && inSession(phase) ? { ok: true, text: "Applies when this session ends." } : null);
+    const note = ui.settingsNote;
     patch("r-settings-status", note ? `<span class="${note.ok ? "" : "is-bad"}">${esc(note.text)}</span>` : "");
-    patch("r-blocked", blockedHtml());
-    syncSettingsInputs();
+    $("start-at-login").checked = prefs.startAtLogin;
+    $("visible-devices").disabled = ui.busy.has("save-visible-devices");
   } else if (ui.page === "cast") {
     patch("send-head", sendHeadHtml());
     patch("device-extra", deviceExtraHtml());
@@ -363,26 +155,9 @@ function render() {
     OapMirror.render();
   }
   syncBusy();
-  tick();
   OapMirror.tick();
   reportHeight();
 }
-
-/** Fetches the cover art when the status names a new picture; the card shows it once it's here. */
-async function loadArt(s) {
-  const id = (s.audio && s.audio.art) || null;
-  if (id === ui.art.id) return;
-  ui.art = { id, url: null };
-  if (!id) return;
-  let url = null;
-  try { url = await invoke("receiver_art"); } catch { /* no picture */ }
-  if (ui.art.id !== id) return;   // a newer picture arrived meanwhile
-  ui.art = { id, url };
-  render();
-}
-
-// Keep the mirroring clock ticking without re-rendering.
-setInterval(tick, 1000);
 
 // ---------- the panel's size follows its content ----------
 let reportedHeight = 0;
@@ -419,9 +194,6 @@ async function run(action, fn) {
   }
 }
 
-const startReceiver = (settings) => run("start", async () => { acceptStatus(await invoke("receiver_start", { settings })); });
-const stopReceiver = () => run("stop", async () => { acceptStatus(await invoke("receiver_stop")); });
-
 // ---------- devices (casting itself lives in cast.js) ----------
 const RESCAN_AFTER_MS = 60000;
 
@@ -448,7 +220,7 @@ async function scan() {
  *  old), and after a network change. A scan starts the cast sidecar, so nothing scans until the panel
  *  has been shown: a boot launch stays idle. */
 function scanIfStale() {
-  if (ui.panelSeen && Date.now() - ui.lastScan > RESCAN_AFTER_MS) scan();
+  if (ui.preferencesReady && ui.panelSeen && Date.now() - ui.lastScan > RESCAN_AFTER_MS) scan();
 }
 
 function panelShown() {
@@ -519,26 +291,13 @@ document.addEventListener("click", (e) => {
   const action = e.target.closest("[data-action]");
   if (!action || action.disabled) return;
   const name = action.dataset.action;
-  if (name.startsWith("fix:")) return run(name, () => invoke("doctor_fix", { kind: name.slice(4) }));
-  if (name.startsWith("control:")) return run(name, () => invoke("receiver_control", { command: name.slice(8) }));
   switch (name) {
-    case "disconnect": return run("disconnect", () => invoke("receiver_disconnect"));
-    case "dismiss-notice": return run("dismiss-notice", async () => { acceptStatus(await invoke("receiver_dismiss_notice")); });
-    case "show-video": return run("show-video", () => invoke("show_video_window"));
     case "scan": return scan();
     case "home": return goTo("home");
     case "settings": return ui.page === "settings" ? goTo("home") : openSettings();
-    case "block": return run("block", async () => { acceptStatus(await invoke("receiver_block_device")); });
-    case "unblock": return saveSettings({ blocked: currentSettings().blocked.filter((d) => d.id !== action.dataset.id) });
-    case "forget-paired": return forgetPaired();
     case "back": return back();
     case "mirror": return openMirror();
-    case "doctor-check": return run("doctor-check", () => invoke("doctor_check"));
   }
-});
-
-$("rx-switch").addEventListener("change", (e) => {
-  if (e.target.checked) startReceiver(currentSettings()); else stopReceiver();
 });
 
 document.addEventListener("keydown", (e) => {
@@ -548,7 +307,6 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("change", async (e) => {
-  if (e.target.dataset.set) return saveSettings();
   const key = e.target.dataset.pref;
   if (!key) return;
   const before = prefs[key];
@@ -564,69 +322,25 @@ document.addEventListener("change", async (e) => {
   render();
 });
 
-/** The form's values for the settings it holds. */
-function formSettings() {
-  const val = (k) => document.querySelector(`.settings-form [data-set="${k}"]`);
-  return {
-    name: val("name").value.trim(),
-    pin_mode: val("pin_mode").checked,
-    remember_pin: val("remember_pin").checked,
-    h265: val("h265").checked,
-    video_links: val("video_links").checked,
-    switch_to_new: val("switch_to_new").value === "1",
-    speaker: val("speaker").value || null,
-  };
-}
-
-/** Settings save as you go: the name when you press Enter or leave the field, the rest at once.
- *  `change` sets what the form doesn't hold (the blocked list). */
-async function saveSettings(change = {}) {
-  const saved = currentSettings();
-  const settings = { ...saved, ...formSettings(), ...change };
-  if (JSON.stringify(settings) === JSON.stringify(saved)) return;
-  if (!settings.name) {
-    document.querySelector('[data-set="name"]').value = saved.name;
-    ui.settingsNote = { ok: false, text: "Enter a name. iPhones show it in Screen Mirroring." };
-    return render();
-  }
+function openSettings() {
   ui.settingsNote = null;
-  await run("save-settings", async () => { acceptStatus(await invoke("receiver_save_settings", { settings })); });
-  if (ui.errors["save-settings"]) {
-    ui.settingsNote = { ok: false, text: ui.errors["save-settings"] };
-    delete ui.errors["save-settings"];
-  }
-  render();
-}
-
-async function forgetPaired() {
-  ui.settingsNote = null;
-  await run("forget-paired", async () => { acceptStatus(await invoke("receiver_forget_paired")); });
-  const err = ui.errors["forget-paired"];
-  delete ui.errors["forget-paired"];
-  ui.settingsNote = err ? { ok: false, text: err } : { ok: true, text: "Forgotten. Those devices will be asked for the code again." };
-  render();
-}
-
-/** Opens Settings with a fresh list of the PC's speakers (one may have been plugged in since). */
-async function openSettings() {
+  $("visible-devices").value = prefs.visibleDevices.join("\n");
   goTo("settings");
-  try { ui.speakers = await invoke("list_speakers"); } catch { ui.speakers = []; }
-  if (ui.page === "settings") render();
 }
 
-// Enter in the name field saves it (there is no Apply button).
-document.addEventListener("submit", (e) => {
-  if (!e.target.closest(".settings-form")) return;
+$("visibility-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const name = e.target.querySelector('[data-set="name"]');
-  if (document.activeElement === name) name.blur(); else saveSettings();
+  const input = $("visible-devices");
+  await run("save-visible-devices", async () => {
+    prefs.visibleDevices = await invoke("set_visible_devices", { devices: input.value.split(/\r?\n/) });
+    input.value = prefs.visibleDevices.join("\n");
+    ui.settingsNote = { ok: true, text: "Visible devices saved." };
+  });
+  if (ui.errors["save-visible-devices"]) {
+    ui.settingsNote = { ok: false, text: ui.errors["save-visible-devices"] };
+    render();
+  }
 });
-
-listen("receiver-status", (e) => {
-  if (acceptStatus(e.payload)) render();
-});
-
-listen("doctor-findings", (e) => { ui.findings = e.payload || []; render(); });
 
 listen("panel-shown", panelShown);
 listen("network-changed", () => { ui.lastScan = 0; scanIfStale(); });
@@ -637,15 +351,9 @@ MirrorAdvanced.mount($("mirror-sheet").querySelector('[data-slot="mirror-advance
 
 (async () => {
   await loadPrefs();
-  try { ui.findings = await invoke("doctor_findings"); } catch { /* none yet */ }
-  try {
-    const status = await invoke("receiver_status");
-    if (!status.settings) status.settings = await invoke("default_settings");
-    acceptStatus(status);
-  } catch (err) {
-    ui.errors.start = String(err);
-  }
+  ui.preferencesReady = true;
   render();
+  scanIfStale();
   // A manual launch may have shown the panel before "panel-shown" was listened for.
   if (await invoke("panel_visible").catch(() => false)) panelShown();
 })();

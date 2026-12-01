@@ -21,7 +21,7 @@ pub const FILE_NAME: &str = "cast-credentials.json";
 
 /// Credential Manager entries are named `<SERVICE>:<device identifier>` (the uninstaller deletes
 /// them by this prefix). Not the mirror sender's "open-airplay": the two never share entries.
-pub const SERVICE: &str = "open-airplay-cast";
+pub const SERVICE: &str = "deskcast-cast";
 
 /// One device's credentials: protocol name ("AirPlay", "RAOP", or "password") -> credentials.
 pub type DeviceCredentials = BTreeMap<String, String>;

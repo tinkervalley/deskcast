@@ -1,127 +1,42 @@
-<div align="center">
+# DeskCast
 
-# open-airplay
+DeskCast sends a Windows screen or media to AirPlay devices from the system tray. It is a send-only fork of [open-airplay](https://github.com/parsakhaz/open-airplay).
 
-### AirPlay for Windows, done right.
+## Send a screen
 
-Receive AirPlay from your iPhone, iPad, and Mac, and mirror your Windows desktop **to** an Apple TV with real, near-instant FairPlay mirroring. Not a laggy video stream.
+1. Open DeskCast from the notification area and choose a device under **Send to**.
+2. Select **Mirror screen**, then choose a physical display or add a virtual one.
+3. Start mirroring. Pairing prompts appear when the target requires a code.
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/parsakhaz/open-airplay)
-![Status: active development](https://img.shields.io/badge/status-active%20development-success)
-![Built with Rust + Tauri + Go](https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri%20%C2%B7%20Go-informational)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/parsakhaz/open-airplay/pulls)
+## Add a virtual display
 
-<em>Part of a single "Apple interop" app that also does <a href="https://github.com/parsakhaz/open-airdrop-windows">AirDrop on Windows</a> (bonus).</em>
+DeskCast uses [SudoVDA](https://github.com/SudoMaker/SudoVDA) and the [sunshine-vdisplay helper](https://github.com/Zayrick/sunshine-vdisplay/tree/4fccddb0bb837e095e0b804031fb351b857708fa) for Windows virtual monitors. Install the driver through your approved Windows driver deployment process. Build the helper from the linked revision and place `vdisplay.exe` next to `deskcast.exe`. The app installer does not install the driver or helper.
 
-</div>
+In the **Mirror screen** sheet, enter Width and Height and select **Add virtual display**. The default is **1920 × 1080** at 60 Hz. DeskCast selects the new display once Windows makes it available for capture. Drag a window onto the virtual desktop and start mirroring to show it on the TV. Stop mirroring before removing the display or creating one at a different resolution.
 
----
+Virtual display support needs a Windows and Apple TV pilot before workstation deployment. Check that Windows uses the new display as an extension, the TV shows that display only, a custom resolution such as 1600 × 900 works, and the display disappears after removal or exit.
 
-## What it does
+## Show only selected devices
 
-```mermaid
-flowchart LR
-    iphone["iPhone / iPad / Mac"]
-    pc["Your Windows PC<br/>(open-airplay)"]
-    atv["Apple TV"]
+Open **Settings → Visible devices** and enter one device name or address per line. Matches are exact and case-insensitive. A blank list shows every device.
 
-    iphone -- "AirPlay: mirror, audio, video" --> pc
-    pc -- "FairPlay screen mirror (near-instant)" --> atv
-    pc -- "Media cast (video / audio URL)" --> atv
+To provision this setting, set the top-level `visible_devices` array in each user's `%APPDATA%\com.tinkervalley.deskcast\settings.json`. Device identifiers also work.
 
-    classDef apple fill:#111,stroke:#444,color:#fff;
-    classDef app fill:#0a84ff,stroke:#0a6edb,color:#fff;
-    class iphone,atv apple;
-    class pc app;
+```json
+{
+  "visible_devices": ["Conference Room", "192.168.1.42"]
+}
 ```
 
-| | Direction | Status |
-|---|---|---|
-| **Receive** | iPhone / iPad / Mac to your PC | Screen mirroring and audio. Working, verified on-device. Videos sent from the YouTube app are a beta setting; photos aren't supported. |
-| **Mirror (send)** | your Windows desktop to an Apple TV | Real FairPlay screen mirroring, near-instant latency. Working, verified on an Apple TV 4K. |
-| **Cast media** | your PC to an Apple TV | Send a video or audio URL via pyatv. Working. |
+## Build the Windows installer
 
-The headline feature is **sender-side FairPlay mirroring**: pushing your live desktop to an Apple TV in real time. This is the piece open source had never cracked on Windows. Only paid tools (AirParrot, AirMyPC) did it, because it needs Apple's FairPlay authentication handshake. open-airplay does it in the open.
+Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, and MSYS2 UCRT64. DeskCast keeps the upstream sender protocol and sidecar layout.
 
-## Screenshots
+1. Run `npm ci` from the repository root. Create `sender/.venv` with Python, install `sender/requirements-bootstrap.txt`, `sender/requirements.txt`, and `sender/requirements-build.txt` into it, then run `npm run build-sender`.
+2. Create `engine/runtime/bin` and build the mirror sender with `go build -trimpath -o engine/runtime/bin/open-airplay-sender.exe ./cmd/open-airplay`.
+3. From MSYS2 UCRT64, run `bash engine/stage-mirror-sender.sh` to stage FFmpeg and its dependencies.
+4. Run `npm run build` from a Windows terminal. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis`.
 
-<div align="center">
+## Credits and license
 
-<table>
-<tr>
-<td width="50%"><img src="docs/screenshots/popover.png" alt="Tray panel: Ready to receive and Send to" width="100%"><br><sub><b>Tray panel</b>: the receiving switch, status, and devices to send to.</sub></td>
-<td width="50%"><img src="docs/screenshots/settings.png" alt="Settings: name, PIN, high-efficiency video, start at login" width="100%"><br><sub><b>Settings</b>: name, PIN, high-efficiency video, and start at login.</sub></td>
-</tr>
-</table>
-
-<sub>Light and dark aware. The app lives in the tray: one panel that opens above the tray icon, and the mirrored video in its own window.</sub>
-
-</div>
-
-## How the mirror works
-
-```mermaid
-flowchart TD
-    A["Desktop Duplication API<br/>capture selected display"] --> B["H.264 encode<br/>(FFmpeg ddagrab)"]
-    B --> C["AirPlay 2 session setup<br/>RTSP SETUP / RECORD"]
-    D["Discovery (mDNS)<br/>+ SRP-6a PIN pairing"] --> E["FairPlay SAP handshake<br/>+ AES / ChaCha key exchange"]
-    E --> C
-    C --> F["Encrypted real-time<br/>video transport"]
-    F --> G["Apple TV"]
-
-    classDef step fill:#1c1c1e,stroke:#0a84ff,color:#fff;
-    class A,B,C,D,E,F step;
-    classDef tv fill:#111,stroke:#444,color:#fff;
-    class G tv;
-```
-
-- **Receiver**: a supervised [UxPlay](https://github.com/FDH2/UxPlay) engine with built-in device discovery, wrapped in a clean [Tauri](https://tauri.app) app (one tray panel; the mirrored video plays in its own window).
-- **Sender (mirroring)**: captures the chosen display via the Windows Desktop Duplication API, encodes H.264 live, runs the AirPlay 2 and FairPlay SAP pairing and handshake, and streams the encrypted mirror in real time. The protocol core is ported from [doubletake](https://github.com/omarroth/doubletake).
-- **Sender (media)**: hands a video or audio URL to the receiver's AirPlay playback via [pyatv](https://github.com/postlund/pyatv).
-
-## Quick start
-
-> Requires Windows 10/11, [Go 1.27.3+](https://go.dev/dl/), and an [FFmpeg](https://www.gyan.dev/ffmpeg/builds/) build with `ddagrab` on your `PATH`. The PC and the receiver must be on the same network.
-
-**Mirror your desktop to an Apple TV**
-
-```console
-# See the AirPlay devices on your network
-go run ./cmd/open-airplay -list-receivers
-
-# First time: pair (the Apple TV shows a PIN, type it when prompted)
-go run ./cmd/open-airplay -receiver "Living Room" -display 0 -pair
-
-# After that, just:
-go run ./cmd/open-airplay -receiver "Living Room" -display 0
-```
-
-Credentials are saved in Windows Credential Manager, so you pair only once. Press `Ctrl+C` to stop and tear down cleanly. Only ever target a receiver you own.
-
-The mirror carries this PC's sound, captured from the default output device and kept in sync with the picture. It follows you when you switch output devices. To mirror another device's sound, pick it from `-list-audio-devices` with `-audio-device "<name>"`. Add `-no-audio` for video only. The capture follows the Windows volume, so leave the PC's volume up and set the TV's volume to taste. If the sound runs ahead of or behind the picture on your TV, nudge it with `-audio-offset-ms` (positive delays the sound).
-
-**Receive AirPlay on your PC**
-
-```console
-npm install && npm run dev
-```
-
-Then pick your PC from Screen Mirroring or AirPlay on your iPhone or Mac.
-
-## Credits and acknowledgments
-
-This stands on years of open reverse-engineering by others. See the **[reverse-engineering timeline](docs/timeline.html)** and the credits in [open-airdrop-windows](https://github.com/parsakhaz/open-airdrop-windows#credits--acknowledgments) for first-party sources, including the SEEMOO Lab (TU Darmstadt) AWDL and AirPlay research, shairport, RPiPlay and UxPlay, pyatv, and especially **[doubletake](https://github.com/omarroth/doubletake)**, whose FairPlay work makes the mirroring sender possible. Licensed under **GPL-3.0**. We build on doubletake (LGPL-3.0) and UxPlay / RPiPlay (GPL-3.0).
-
-## What's next
-
-- [x] **Audio for mirroring**: WASAPI loopback capture so the desktop mirror carries sound, in sync with the video.
-- [ ] **Higher fidelity by default**: native-resolution capture, 60fps, hardware encoding (NVENC / QSV / AMF), and adaptive bitrate tuned to the link.
-- [ ] **One-click UI for the mirror**: device picker, PIN flow, and a quality / latency settings panel, folded into the same app as the receiver.
-- [ ] **FairPlay provenance review**: document and isolate the FairPlay constants (see doubletake [#59](https://github.com/omarroth/doubletake/issues/59)) before any binary release.
-- [ ] **Packaging**: a signed installer and tray app.
-- [ ] **AirDrop (bonus)**: the sibling [open-airdrop-windows](https://github.com/parsakhaz/open-airdrop-windows) project. A working path exists via a USB Wi-Fi dongle in WSL2.
-
-## License
-
-[GPL-3.0](LICENSE). Not affiliated with or endorsed by Apple. "AirPlay" and "Apple TV" are trademarks of Apple Inc.
+DeskCast builds on [open-airplay](https://github.com/parsakhaz/open-airplay), [doubletake](https://github.com/omarroth/doubletake), and [pyatv](https://github.com/postlund/pyatv). See [NOTICE](NOTICE) and the upstream [research timeline](docs/timeline.html) for component credits and provenance. Licensed under [GPL-3.0](LICENSE). AirPlay and Apple TV are trademarks of Apple Inc.

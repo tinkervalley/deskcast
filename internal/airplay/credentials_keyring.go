@@ -7,7 +7,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-const keyringService = "open-airplay"
+const keyringService = "deskcast"
 
 // keyringBackend stores credentials in the system keyring via the
 // platform credential manager (Windows Credential Manager, macOS Keychain, or

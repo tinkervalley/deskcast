@@ -5,11 +5,20 @@
 (function (root) {
   const RELOAD_FAILED = "The device list didn't update. Go back to see it.";
 
+  function visibleRows(rows, devices) {
+    const key = (value) => String(value ?? "").trim().toLowerCase();
+    const matches = new Set(devices.map(key).filter(Boolean));
+    if (!matches.size) return rows;
+    return rows.filter((row) => [row.name, row.identifier, row.address, row.added]
+      .some((value) => matches.has(key(value))));
+  }
+
   function createPrefs(invoke) {
-    const values = { startAtLogin: false, addedDevices: [] };
+    const values = { startAtLogin: false, addedDevices: [], visibleDevices: [] };
     const apply = (p) => {
       values.startAtLogin = !!p.start_at_login;
       values.addedDevices = Array.isArray(p.added_devices) ? p.added_devices : [];
+      values.visibleDevices = Array.isArray(p.visible_devices) ? p.visible_devices : [];
     };
     return {
       values,
@@ -33,7 +42,7 @@
     render();
   };
 
-  const api = { createPrefs, refresher, RELOAD_FAILED };
+  const api = { createPrefs, refresher, visibleRows, RELOAD_FAILED };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OapPrefs = api;
 })(this);

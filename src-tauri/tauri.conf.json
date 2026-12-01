@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "open-airplay",
+  "productName": "DeskCast",
   "version": "0.1.2",
-  "identifier": "org.openairplay.app",
+  "identifier": "com.tinkervalley.deskcast",
   "build": {
     "frontendDist": "../ui",
     "beforeBuildCommand": "npm run sync-tokens"
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "open-airplay",
+        "title": "DeskCast",
         "width": 340,
         "height": 420,
         "decorations": false,

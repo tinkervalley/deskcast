@@ -53,6 +53,17 @@ func TestBuildWindowsFFmpegArgsCanSelectNVENC(t *testing.T) {
 	}
 }
 
+func TestBuildWindowsFFmpegArgsSelectsAdditionalAdapter(t *testing.T) {
+	args, err := buildWindowsFFmpegArgs(CaptureConfig{DisplayIndex: 2*displayOutputsPerAdapter + 3, VideoCodec: VideoCodecH264})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-init_hw_device d3d11va=desktop:1 -filter_hw_device desktop -filter_complex ddagrab=output_idx=3:") || strings.Contains(joined, "-f lavfi") {
+		t.Fatalf("FFmpeg args = %q, want Desktop Duplication on adapter 1 output 3", joined)
+	}
+}
+
 func TestBuildWindowsFFmpegArgsRejectsInvalidDisplay(t *testing.T) {
 	_, err := buildWindowsFFmpegArgs(CaptureConfig{
 		VideoCodec:   VideoCodecH264,
