@@ -119,13 +119,15 @@ jobs:
 
           $device = Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" |
             Where-Object { $_.HardwareID -contains 'Root\MttVDD' } | Select-Object -First 1
-          $driver = Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='DISPLAY'" |
-            Where-Object { $_.DeviceID -eq $device.PNPDeviceID } | Select-Object -First 1
-          if ($device) {
-            Write-Output "Device $($device.PNPDeviceID), status $($device.ConfigManagerErrorCode)."
-          }
-          if (-not $driver -or -not $driver.IsSigned) {
+          if (-not $device -or $device.ConfigManagerErrorCode -notin 0, 14) {
             Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
-            throw 'No signed driver was found for the MttVDD display device.'
+            throw 'The MttVDD display device was missing or failed to start.'
           }
-          Write-Output "Registered MttVDD driver $($driver.DriverVersion) ($($driver.InfName))."
+          # Compare the INF bound to the device with the INF from the verified driver package.
+          $inf = (Get-PnpDeviceProperty -InstanceId $device.PNPDeviceID -KeyName 'DEVPKEY_Device_DriverInfPath').Data
+          $boundHash = (Get-FileHash -LiteralPath (Join-Path "$env:WINDIR/INF" $inf)).Hash
+          $stagedHash = (Get-FileHash -LiteralPath 'engine/runtime/virtual-display/MttVDD.inf').Hash
+          if ($boundHash -ne $stagedHash) {
+            throw "The MttVDD device uses an unexpected INF ($inf)."
+          }
+          Write-Output "Registered MttVDD as $($device.PNPDeviceID) ($inf, status $($device.ConfigManagerErrorCode))."
