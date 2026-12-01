@@ -22,9 +22,10 @@ public sealed partial class MainWindow : Window
     private readonly Backend backend = new();
     private readonly Dictionary<string, TaskCompletionSource<JsonElement>> senderRequests = new();
     private readonly List<Device> discovered = [];
-    private readonly Dictionary<string, string> mediaStatus = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, bool> mediaStatus = new(StringComparer.OrdinalIgnoreCase);
     private JsonElement prefs;
     private JsonElement targets;
+    private int mirrorRevision;
     private JsonElement displayDriver;
     private Device? selected;
     private bool ready;
@@ -48,7 +49,7 @@ public sealed partial class MainWindow : Window
         SystemBackdrop = new MicaBackdrop();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "DeskCast.ico"));
         AppWindow.Resize(new Windows.Graphics.SizeInt32(720, 570));
-        AppWindow.Closing += (_, args) =>
+        AppWindow.Closing += (window, args) =>
         {
             if (closing) return;
             args.Cancel = true;
@@ -89,6 +90,7 @@ public sealed partial class MainWindow : Window
             case "show":
                 Activate();
                 _ = Refresh();
+                _ = PromptForScreenCode();
                 break;
             case "hide":
                 HidePanel();
@@ -97,6 +99,7 @@ public sealed partial class MainWindow : Window
                 if (AppWindow.IsVisible) _ = Refresh();
                 break;
             case "mirror-status":
+                mirrorRevision++;
                 targets = payload.Property("targets");
                 if (!targets.Items().Any(IsSending)) activeExtend = null;
                 RenderStatus();
@@ -311,7 +314,10 @@ public sealed partial class MainWindow : Window
         Share.IsEnabled = !sharing && !sending && canUseMode && (!extend || displayDriver.Flag("available"));
         Share.Content = sending ? "Sharing screen" : "Start sharing";
         StopScreen.Visibility = sending ? Visibility.Visible : Visibility.Collapsed;
-        StopMedia.Visibility = selected != null && mediaStatus.ContainsKey(selected.Id) ? Visibility.Visible : Visibility.Collapsed;
+        var isPlaying = selected is not null && mediaStatus.ContainsKey(selected.Id);
+        StopMedia.Visibility = isPlaying ? Visibility.Visible : Visibility.Collapsed;
+        PauseMedia.Visibility = isPlaying && selected?.IsSpeaker != true ? Visibility.Visible : Visibility.Collapsed;
+        PauseMedia.Content = isPlaying && mediaStatus[selected!.Id] ? "Resume" : "Pause";
         Displays.Visibility = !extend && Displays.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         if (resolution is not null) resolution.Visibility = extend ? Visibility.Visible : Visibility.Collapsed;
         if (target.Text("message") is { Length: > 0 } message && target.Text("phase") == "error") ShowError(message);
@@ -336,13 +342,14 @@ public sealed partial class MainWindow : Window
                 audio = audio?.IsChecked,
             };
             prefs = await backend.Call("set_mirror_options", new { options });
+            var revision = mirrorRevision;
             var snapshot = await backend.Call("mirror_start", new
             {
                 target = device.Address, port = device.Port, name = device.Name, display = Chosen(Displays),
                 virtual_resolution = extend ? size.Split('x').Select(int.Parse).ToArray() : null,
             });
-            activeExtend = extend;
-            targets = snapshot.Property("targets");
+            if (mirrorRevision == revision) targets = snapshot.Property("targets");
+            activeExtend = targets.Items().Any(IsSending) ? extend : null;
         });
         sharing = false;
         RenderStatus();
@@ -353,7 +360,9 @@ public sealed partial class MainWindow : Window
         if (selected is not { } device) return;
         await Try(async () =>
         {
-            targets = (await backend.Call("mirror_stop", new { target = device.Address })).Property("targets");
+            var revision = mirrorRevision;
+            var snapshot = await backend.Call("mirror_stop", new { target = device.Address });
+            if (mirrorRevision == revision) targets = snapshot.Property("targets");
             if (!targets.Items().Any(IsSending)) activeExtend = null;
             RenderStatus();
             await LoadSharingOptions();
@@ -457,8 +466,23 @@ public sealed partial class MainWindow : Window
             reply = await SenderCommand(command, parameters);
         }
         if (reply.Text("event") == "error") throw new InvalidOperationException(reply.Text("message"));
-        if (reply.Text("event") == "playing") mediaStatus[device.Id] = location;
+        if (reply.Text("event") == "playing") mediaStatus[device.Id] = false;
         RenderStatus();
+    }
+
+    private async void PauseMediaClicked(object sender, RoutedEventArgs args)
+    {
+        if (selected is not { } device || !mediaStatus.TryGetValue(device.Id, out var paused)) return;
+        await Try(async () =>
+        {
+            var reply = await SenderCommand(paused ? "resume" : "pause", new()
+            {
+                ["identifier"] = device.Id, ["name"] = device.Name, ["address"] = device.Address,
+            });
+            if (reply.Text("event") == "error") throw new InvalidOperationException(reply.Text("message"));
+            if (mediaStatus.ContainsKey(device.Id)) mediaStatus[device.Id] = !paused;
+            RenderStatus();
+        });
     }
 
     private async void StopMediaClicked(object sender, RoutedEventArgs args)
