@@ -87,7 +87,7 @@ Var OapUpgrade
 
 !macro NSIS_HOOK_PREUNINSTALL
   ; Stop this install's app and sidecars so their files can be removed.
-  nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process deskcast,open-airplay-sender,ffmpeg,oap-sender -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\*' } | Stop-Process -Force"`
+  nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process deskcast,DeskCast.Panel,open-airplay-sender,ffmpeg,oap-sender -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\*' } | Stop-Process -Force"`
   Pop $0
   Delete "$INSTDIR\virtual-display-install.log"
   nsExec::Exec 'netsh advfirewall firewall delete rule name="${OAP_FW_SENDER_RULE}"'
@@ -105,8 +105,6 @@ Var OapUpgrade
     ; This runs as the account the uninstaller runs as. If that isn't the account signed in (a standard
     ; user's uninstall approved by an administrator), the script names the account it cleaned and says
     ; the signed-in user's data stayed. Tauri also removes the legacy folders for this account.
-    RMDir /r "$APPDATA\deskcast"
-    RMDir /r "$LOCALAPPDATA\deskcast"
     nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\forget-credentials.ps1" -AppId "deskcast" ${OAP_CREDENTIAL_PREFIXES}`
     Pop $0 ; 0 all done; 1 some entries left; 2 another (or an unidentified) account's data may remain; 3 both (other: PowerShell failed)
     Pop $1 ; what it did and what is left, in words (counts only, never the entries)
@@ -115,5 +113,14 @@ Var OapUpgrade
       DetailPrint "Not all saved settings and pairings were removed (exit code $0)."
       MessageBox MB_ICONEXCLAMATION|MB_OK "The uninstall finished, but not everything was removed.$\r$\n$\r$\n$1" /SD IDOK
     ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    SetShellVarContext current
+    RMDir /r "$APPDATA\deskcast"
+    RMDir /r "$LOCALAPPDATA\deskcast"
   ${EndIf}
 !macroend

@@ -73,6 +73,7 @@ impl NativeUi {
             .stderr(stderr)
             .creation_flags(0x08000000)
             .spawn() else { return false };
+        crate::process_guard::tie_to_app(&process);
         let pid = process.id();
         let input = process.stdin.take().expect("piped stdin");
         let output = process.stdout.take().expect("piped stdout");
