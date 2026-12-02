@@ -42,10 +42,13 @@ impl NativeUi {
         })
     }
 
-    pub fn show(&self, app: &AppHandle) -> bool {
+    pub fn show(&self, app: &AppHandle, bounds: Option<[i32; 4]>) -> bool {
         let mut session = self.0.lock().unwrap();
         if let Some(panel) = session.as_mut() {
-            if panel.send(&json!({"event": "show"})).is_ok() {
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(panel.process.id());
+            }
+            if panel.send(&json!({"event": "show", "payload": bounds})).is_ok() {
                 return true;
             }
             let _ = panel.process.kill();
@@ -68,6 +71,7 @@ impl NativeUi {
             AllowSetForegroundWindow(ASFW_ANY);
         }
         let Ok(mut process) = Command::new(executable)
+            .args(bounds.into_iter().flatten().map(|coordinate| coordinate.to_string()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr)
@@ -171,7 +175,11 @@ async fn dispatch(app: AppHandle, request: &Request) -> Result<Value, String> {
         "mirror_stop" => value(super::mirror_stop(app, args.arg("target")?).await?),
         "mirror_code" => value(super::mirror_code(app, args.arg("target")?, args.arg("code")?).await?),
         "panel_hidden" => {
-            app.state::<super::AppState>().panel.visible.store(false, std::sync::atomic::Ordering::SeqCst);
+            let state = app.state::<super::AppState>();
+            if args.arg::<Option<bool>>("dismissed")?.unwrap_or(false) {
+                *state.panel.last_dismissed.lock().unwrap() = Some(std::time::Instant::now());
+            }
+            state.panel.visible.store(false, std::sync::atomic::Ordering::SeqCst);
             Ok(Value::Null)
         }
         _ => Err("Unknown panel request.".into()),

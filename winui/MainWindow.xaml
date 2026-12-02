@@ -3,22 +3,24 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="DeskCast">
-    <Grid x:Name="Root" Padding="24,16,24,20" RowSpacing="16">
+    <Grid x:Name="Root">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Grid ColumnSpacing="12">
+        <Grid Padding="18,12,14,12" ColumnSpacing="10" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="Cast to a device" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
-            <ProgressRing x:Name="Scanning" Grid.Column="1" Width="20" Height="20" IsActive="False" />
-            <Button Grid.Column="2" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
-                <FontIcon Glyph="&#xE712;" />
+            <FontIcon Glyph="&#xE7F4;" FontSize="18" />
+            <TextBlock Grid.Column="1" Text="DeskCast" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+            <ProgressRing x:Name="Scanning" Grid.Column="2" Width="16" Height="16" IsActive="False" AutomationProperties.Name="Finding AirPlay devices" />
+            <Button Grid.Column="3" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                <FontIcon Glyph="&#xE712;" FontSize="16" />
                 <Button.Flyout>
                     <MenuFlyout>
                         <MenuFlyoutItem Text="Refresh devices" Click="RefreshClicked" />
@@ -30,57 +32,59 @@
                 </Button.Flyout>
             </Button>
         </Grid>
-        <Grid Grid.Row="1" ColumnSpacing="20">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.05*" />
-                <ColumnDefinition Width="1.25*" />
-            </Grid.ColumnDefinitions>
-            <Grid RowSpacing="8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-                <TextBlock Text="Devices" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                <ListView x:Name="Devices" Grid.Row="1" SelectionChanged="DeviceChanged" AutomationProperties.Name="AirPlay devices" />
-                <TextBlock x:Name="EmptyDevices" Grid.Row="1" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="Looking for AirPlay devices…" Margin="0,10,0,0" />
-            </Grid>
-            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Spacing="12">
-                    <TextBlock x:Name="DeviceName" Text="Choose a device" TextWrapping="Wrap" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <StackPanel x:Name="DeviceActions" Spacing="12" Visibility="Collapsed">
-                        <StackPanel x:Name="ScreenActions" Spacing="10">
-                            <RadioButtons x:Name="ShareMode" Header="Share screen" SelectedIndex="0" MaxColumns="2" SelectionChanged="ModeChanged">
-                                <RadioButton Content="Mirror" />
-                                <RadioButton x:Name="ExtendOption" Content="Extend" IsEnabled="False" />
-                            </RadioButtons>
-                            <TextBlock x:Name="DriverHelp" Text="Extend requires the DeskCast virtual display driver."
-                                TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed" />
-                            <ComboBox x:Name="Displays" Header="Display" HorizontalAlignment="Stretch" />
-                            <Expander x:Name="Advanced" Header="Advanced" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                                <StackPanel x:Name="Options" Spacing="10" Padding="0,4,0,4" />
-                            </Expander>
-                            <Button x:Name="Share" Content="Start sharing" Click="ShareClicked"
-                                Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" />
-                            <Button x:Name="StopScreen" Content="Stop sharing" Click="StopScreenClicked" Visibility="Collapsed" />
-                        </StackPanel>
-                        <Expander x:Name="Media" Header="Play media" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                            <StackPanel Spacing="10">
-                                <TextBox x:Name="MediaUrl" Header="Media link" PlaceholderText="https://" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="PlayLink" Content="Play link" Click="PlayLinkClicked" />
-                                    <Button Content="Choose file" Click="ChooseFileClicked" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="PauseMedia" Content="Pause" Click="PauseMediaClicked" Visibility="Collapsed" />
-                                    <Button x:Name="StopMedia" Content="Stop media" Click="StopMediaClicked" Visibility="Collapsed" />
-                                </StackPanel>
-                            </StackPanel>
+        <Grid Grid.Row="1" Padding="18,14,18,12" RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <StackPanel Spacing="6">
+                <TextBlock Text="Cast to a device" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ListView x:Name="Devices" MaxHeight="140" SelectionChanged="DeviceChanged" AutomationProperties.Name="AirPlay devices" />
+                <TextBlock x:Name="EmptyDevices" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="Looking for AirPlay devices…" />
+            </StackPanel>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="DeviceActions" Spacing="10" Visibility="Collapsed">
+                    <TextBlock x:Name="DeviceName" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <StackPanel x:Name="ScreenActions" Spacing="8">
+                        <RadioButtons x:Name="ShareMode" Header="Share screen" SelectedIndex="0" MaxColumns="2" SelectionChanged="ModeChanged">
+                            <RadioButton Content="Mirror" />
+                            <RadioButton x:Name="ExtendOption" Content="Extend" IsEnabled="False" />
+                        </RadioButtons>
+                        <TextBlock x:Name="DriverHelp" Text="Extend requires the DeskCast virtual display driver."
+                            TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed" />
+                        <ComboBox x:Name="Displays" Header="Display" HorizontalAlignment="Stretch" />
+                        <Expander x:Name="Advanced" Header="Advanced" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <StackPanel x:Name="Options" Spacing="10" Padding="0,4,0,4" />
                         </Expander>
                     </StackPanel>
+                    <Expander x:Name="Media" Header="Play media" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="10">
+                            <TextBox x:Name="MediaUrl" Header="Media link" PlaceholderText="https://" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="PlayLink" Content="Play link" Click="PlayLinkClicked" />
+                                <Button Content="Choose file" Click="ChooseFileClicked" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="PauseMedia" Content="Pause" Click="PauseMediaClicked" Visibility="Collapsed" />
+                                <Button x:Name="StopMedia" Content="Stop media" Click="StopMediaClicked" Visibility="Collapsed" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Expander>
                 </StackPanel>
             </ScrollViewer>
         </Grid>
-        <InfoBar x:Name="Notice" Grid.Row="2" IsClosable="True" />
+        <StackPanel Grid.Row="2" Spacing="8" Padding="18,8,18,14">
+            <InfoBar x:Name="Notice" IsClosable="True" />
+            <Grid x:Name="ShareFooter" ColumnSpacing="8" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="Share" Content="Start sharing" Click="ShareClicked"
+                    Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" />
+                <Button x:Name="StopScreen" Grid.Column="1" Content="Stop sharing" Click="StopScreenClicked" Visibility="Collapsed" />
+            </Grid>
+        </StackPanel>
     </Grid>
 </Window>

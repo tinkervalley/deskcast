@@ -73,6 +73,16 @@ pub fn max_height(work: Rect, gap: f64) -> f64 {
     (work.h - 2.0 * gap).max(0.0)
 }
 
+/// Size and placement sent to the WinUI flyout in physical pixels.
+#[cfg(any(windows, test))]
+pub fn native_flyout_bounds(icon: Option<Rect>, work: Rect, scale: f64) -> [i32; 4] {
+    let gap = GAP * scale;
+    let width = (420.0 * scale).min((work.w - 2.0 * gap).max(1.0));
+    let height = (514.0 * scale).min(max_height(work, gap).max(1.0));
+    let (x, y) = position(icon, width, height, work, gap);
+    [x.round() as i32, y.round() as i32, width.round() as i32, height.round() as i32]
+}
+
 /// The window that just became the foreground window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Foreground {
@@ -128,6 +138,13 @@ mod tests {
 
     fn icon_at(x: f64, y: f64) -> Option<Rect> {
         Some(Rect { x, y, w: 24.0, h: 24.0 })
+    }
+
+    #[test]
+    fn native_flyout_uses_the_tray_monitors_scale_and_work_area() {
+        let work = Rect { x: -1440.0, y: 0.0, w: 1440.0, h: 800.0 };
+        let icon = icon_at(-90.0, 812.0);
+        assert_eq!(native_flyout_bounds(icon, work, 1.5), [-645, 15, 630, 770]);
     }
 
     #[test]

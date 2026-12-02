@@ -802,14 +802,19 @@ fn place_panel(app: &AppHandle) {
 /// Opens the panel above the tray icon (the last clicked position, else wherever the icon is now).
 fn show_panel(app: &AppHandle) {
     let state = app.state::<AppState>();
-    #[cfg(windows)]
-    if state.native_ui.show(app) {
-        state.panel.visible.store(true, Ordering::SeqCst);
-        return;
-    }
     if state.panel.anchor.lock().unwrap().is_none() {
         let rect = app.tray_by_id("main").and_then(|t| t.rect().ok().flatten());
         *state.panel.anchor.lock().unwrap() = rect.map(|r| to_panel_rect(&r, 1.0));
+    }
+    #[cfg(windows)]
+    {
+        let icon = *state.panel.anchor.lock().unwrap();
+        let bounds = app.get_webview_window("main").and_then(|window| panel_work_area(&window, icon))
+            .map(|(work, scale)| panel::native_flyout_bounds(icon, work, scale));
+        if state.native_ui.show(app, bounds) {
+            state.panel.visible.store(true, Ordering::SeqCst);
+            return;
+        }
     }
     place_panel(app);
     if let Some(window) = app.get_webview_window("main") {

@@ -13,6 +13,7 @@
     <PublishTrimmed>false</PublishTrimmed>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\src-tauri\icons\icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

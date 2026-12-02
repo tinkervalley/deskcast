@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Windows.Storage.Pickers;
 
 namespace DeskCast.Panel;
@@ -46,15 +45,12 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        SystemBackdrop = new MicaBackdrop();
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "DeskCast.ico"));
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(720, 570));
+        ConfigureFlyout();
         AppWindow.Closing += (window, args) =>
         {
             if (closing) return;
             args.Cancel = true;
-            HidePanel();
-            _ = ReportHidden();
+            DismissFlyout(dismissed: false);
         };
         backend.Event += OnBackendEvent;
         backend.Disconnected += () => { closing = true; Close(); };
@@ -75,11 +71,9 @@ public sealed partial class MainWindow : Window
         catch (Exception error) { ShowError(error.Message); }
     }
 
-    private void HidePanel() => AppWindow.Hide();
-
-    private async Task ReportHidden()
+    private async Task ReportHidden(bool dismissed)
     {
-        try { await backend.Call("panel_hidden"); }
+        try { await backend.Call("panel_hidden", new { dismissed }); }
         catch (Exception error) { Console.Error.WriteLine(error.Message); }
     }
 
@@ -88,7 +82,7 @@ public sealed partial class MainWindow : Window
         switch (name)
         {
             case "show":
-                Activate();
+                ShowFlyout(payload.Items().Select(item => item.TryGetInt32(out var coordinate) ? (int?)coordinate : null).ToArray());
                 _ = Refresh();
                 _ = PromptForScreenCode();
                 break;
@@ -197,11 +191,11 @@ public sealed partial class MainWindow : Window
         {
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
             line.Children.Add(new FontIcon { Glyph = device.IsSpeaker ? "\uE7F5" : "\uE7F4", VerticalAlignment = VerticalAlignment.Center });
-            var metadata = new StackPanel { Spacing = 3 };
+            var metadata = new StackPanel { Spacing = 1 };
             metadata.Children.Add(new TextBlock { Text = device.Name, TextTrimming = TextTrimming.CharacterEllipsis });
             metadata.Children.Add(new TextBlock { Text = hidden.Contains(device.Id) ? "Hidden" : device.Type, FontSize = 12, Opacity = .72 });
             line.Children.Add(metadata);
-            var item = new ListViewItem { Tag = device, Content = line, MinHeight = 54 };
+            var item = new ListViewItem { Tag = device, Content = line, MinHeight = 42 };
             AutomationProperties.SetName(item, device.Name);
             var menu = new MenuFlyout();
             var isHidden = hidden.Contains(device.Id);
@@ -239,7 +233,7 @@ public sealed partial class MainWindow : Window
         if (DeviceActions is null) return;
         DeviceActions.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
         DeviceName.Text = selected?.Name ?? "Choose a device";
-        ScreenActions.Visibility = selected?.CanScreen == true ? Visibility.Visible : Visibility.Collapsed;
+        ScreenActions.Visibility = ShareFooter.Visibility = selected?.CanScreen == true ? Visibility.Visible : Visibility.Collapsed;
         Media.Visibility = selected?.CanPlay == true ? Visibility.Visible : Visibility.Collapsed;
         PlayLink.Visibility = MediaUrl.Visibility = selected?.IsSpeaker == true ? Visibility.Collapsed : Visibility.Visible;
         RenderStatus();
@@ -423,7 +417,11 @@ public sealed partial class MainWindow : Window
             foreach (var extension in device.IsSpeaker ? new[] { ".mp3", ".aac", ".m4a", ".wav", ".flac" }
                 : new[] { ".mp4", ".m4v", ".mov", ".mp3", ".m4a", ".aac", ".wav" })
                 picker.FileTypeFilter.Add(extension);
-            if (await picker.PickSingleFileAsync() is { } file) await Play(device, file.Path);
+            Windows.Storage.StorageFile? file;
+            dialogOpen = true;
+            try { file = await picker.PickSingleFileAsync(); }
+            finally { dialogOpen = false; }
+            if (file is not null) await Play(device, file.Path);
         });
     }
 
