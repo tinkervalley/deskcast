@@ -14,7 +14,14 @@ function run(program, parameters) {
 }
 
 if (process.platform === "win32") {
-  run("dotnet", ["publish", "winui/DeskCast.Panel.csproj", "-c", "Release", "-r", "win-x64", "-o", "winui/publish"]);
-  args.push("--config", JSON.stringify({ bundle: { resources: { "../winui/publish/": "winui/" } } }));
+  const version = process.env.DISPLAY_CAST_BUILD_VERSION;
+  const publishArgs = ["publish", "winui/DeskCast.Panel.csproj", "-c", "Release", "-r", "win-x64", "-o", "winui/publish"];
+  const config = { bundle: { resources: { "../winui/publish/": "winui/" } } };
+  if (version) {
+    publishArgs.push(`-p:Version=${version}`);
+    config.version = version;
+  }
+  run("dotnet", publishArgs);
+  args.push("--config", JSON.stringify(config));
 }
 run(process.execPath, [path.join(root, "node_modules", "@tauri-apps", "cli", "tauri.js"), "build", ...args]);

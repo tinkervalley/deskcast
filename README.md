@@ -36,6 +36,8 @@ To provision this setting, set the top-level `visible_devices` array in each use
 
 The [Windows installer workflow](https://github.com/tinkervalley/display-cast/actions/workflows/build-installer.yml) runs on pushes to `main` and can also be started with **Run workflow**. Download **Display-Cast-Windows-x64** from the completed run's **Artifacts** section for the NSIS installer and its SHA-256 checksum.
 
+To publish a release, push a version tag from the current `main` commit. Tags such as `v1.0` and `v1.0.1` set the installer version. GitHub publishes the Windows setup and its SHA-256 checksum to [Releases](https://github.com/tinkervalley/display-cast/releases) after the Windows checks pass.
+
 ### Build locally
 
 Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, .NET 10, and MSYS2 UCRT64. Display Cast keeps the upstream sender protocol and sidecar layout.

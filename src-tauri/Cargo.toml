@@ -1,6 +1,6 @@
 [package]
 name = "deskcast"
-version = "0.1.2"
+version = "1.0.0"
 description = "Send a Windows display or media to AirPlay devices"
 license = "GPL-3.0-only"
 edition = "2021"
