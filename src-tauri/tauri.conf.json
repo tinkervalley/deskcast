@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DeskCast",
+  "productName": "Display Cast",
   "version": "0.1.2",
   "identifier": "com.tinkervalley.deskcast",
   "build": {

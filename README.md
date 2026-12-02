@@ -34,7 +34,7 @@ To provision this setting, set the top-level `visible_devices` array in each use
 
 ## Build the Windows installer
 
-The [Windows installer workflow](https://github.com/tinkervalley/deskcast/actions/workflows/build-installer.yml) runs on pushes to `main` and can also be started with **Run workflow**. Download **DeskCast-Windows-x64** from the completed run's **Artifacts** section for the NSIS installer and its SHA-256 checksum.
+The [Windows installer workflow](https://github.com/tinkervalley/display-cast/actions/workflows/build-installer.yml) runs on pushes to `main` and can also be started with **Run workflow**. Download **Display-Cast-Windows-x64** from the completed run's **Artifacts** section for the NSIS installer and its SHA-256 checksum.
 
 ### Build locally
 

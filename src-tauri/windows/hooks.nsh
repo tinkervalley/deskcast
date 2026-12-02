@@ -1,4 +1,4 @@
-; DeskCast installer hooks (Tauri NSIS bundler).
+; Display Cast installer hooks (Tauri NSIS bundler).
 ; Mirroring needs the TV to reach the bundled sender's timing and event ports.
 
 ; Each name can be defined before this file is included, so a test build never touches a real install's
@@ -56,8 +56,6 @@ Var OapUpgrade
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  ; Keep the original installer registration key so Windows can upgrade existing copies in place.
-  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "Display Cast"
   nsExec::Exec 'netsh advfirewall firewall delete rule name="${OAP_FW_SENDER_RULE}"'
   Pop $0
   nsExec::Exec 'netsh advfirewall firewall add rule name="${OAP_FW_SENDER_RULE}" dir=in action=allow program="$INSTDIR\engine\bin\open-airplay-sender.exe" enable=yes profile=any'
