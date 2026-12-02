@@ -3,6 +3,7 @@ name: Build Display Cast installer
 on:
   push:
     branches: [main]
+    tags: ["v[0-9]*"]
   workflow_dispatch:
 
 permissions:
@@ -20,6 +21,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Resolve the installer version from the tag
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?$') {
+            throw 'Use a version tag such as v1.0 or v1.0.1.'
+          }
+          $patch = if ($Matches[3]) { $Matches[3] } else { '0' }
+          $version = "$($Matches[1]).$($Matches[2]).$patch"
+          "DISPLAY_CAST_BUILD_VERSION=$version" >> $env:GITHUB_ENV
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24.22.1
@@ -30,7 +42,11 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Publish the WinUI panel
-        run: dotnet publish winui/DeskCast.Panel.csproj -c Release -r win-x64 -o winui/publish
+        shell: pwsh
+        run: |
+          $version = @()
+          if ($env:DISPLAY_CAST_BUILD_VERSION) { $version += "-p:Version=$env:DISPLAY_CAST_BUILD_VERSION" }
+          dotnet publish winui/DeskCast.Panel.csproj -c Release -r win-x64 -o winui/publish @version
 
       - name: Verify the published WinUI panel loads
         shell: pwsh
@@ -111,10 +127,16 @@ jobs:
           $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File)
           if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)." }
           $installer = $installers[0]
+          if ($env:DISPLAY_CAST_BUILD_VERSION -and
+              $installer.Name -cne "Display Cast_${env:DISPLAY_CAST_BUILD_VERSION}_x64-setup.exe") {
+            throw "The produced installer has an unexpected name or version ($($installer.Name))."
+          }
+          $name = $installer.Name -replace '^Display Cast_', 'Display-Cast_'
           New-Item -ItemType Directory installer | Out-Null
-          Copy-Item -LiteralPath $installer.FullName -Destination installer
-          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -LiteralPath "installer/$($installer.Name).sha256" -Value "$hash  $($installer.Name)" -Encoding ascii
+          $destination = Join-Path installer $name
+          Copy-Item -LiteralPath $installer.FullName -Destination $destination
+          $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$destination.sha256" -Value "$hash  $name" -Encoding ascii
 
       - name: Upload the Windows installer
         uses: actions/upload-artifact@v4
@@ -223,3 +245,38 @@ jobs:
           } finally {
             if (-not $app.HasExited) { Stop-Process -Id $app.Id }
           }
+
+  publish:
+    name: Publish the GitHub release
+    if: github.ref_type == 'tag'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Display-Cast-Windows-x64
+          path: installer
+      - name: Publish the tested installer
+        working-directory: installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check -- *.sha256
+          setup=$(printf '%s' ./*-setup.exe)
+          checksum="$setup.sha256"
+          if release=$(gh release view "$GITHUB_REF_NAME" --json isDraft,assets); then
+            if jq -e '.isDraft' <<< "$release" >/dev/null; then
+              gh release upload "$GITHUB_REF_NAME" "$setup" "$checksum" --clobber
+              gh release edit "$GITHUB_REF_NAME" --draft=false
+            else
+              jq -e --arg setup "$(basename "$setup")" --arg checksum "$(basename "$checksum")" \
+                '([.assets[].name] | index($setup)) != null and ([.assets[].name] | index($checksum)) != null' \
+                <<< "$release" >/dev/null
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "$setup" "$checksum" \
+              --verify-tag --title "Display Cast $GITHUB_REF_NAME" --generate-notes
+          fi
