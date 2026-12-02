@@ -1,4 +1,6 @@
-# DeskCast
+# Display Cast
+
+The current Windows preview and Display Cast installer are on [`winui-preview`](https://github.com/tinkervalley/display-cast/tree/winui-preview). The instructions below apply to the earlier version on `main`.
 
 DeskCast sends a Windows screen or media to AirPlay devices from the system tray. It is a send-only fork of [open-airplay](https://github.com/parsakhaz/open-airplay).
 
