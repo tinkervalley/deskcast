@@ -1,4 +1,4 @@
-name: Build DeskCast installer
+name: Build Display Cast installer
 
 on:
   push:
@@ -119,7 +119,7 @@ jobs:
       - name: Upload the Windows installer
         uses: actions/upload-artifact@v4
         with:
-          name: DeskCast-Windows-x64
+          name: Display-Cast-Windows-x64
           path: installer/
           if-no-files-found: error
           compression-level: 0
@@ -143,13 +143,13 @@ jobs:
           }
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File | Select-Object -First 1
           $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
-          Get-Content "$env:ProgramFiles/DeskCast/virtual-display-install.log" -ErrorAction SilentlyContinue
+          Get-Content "$env:ProgramFiles/Display Cast/virtual-display-install.log" -ErrorAction SilentlyContinue
           if ($setup.ExitCode -notin 0, 3010) {
             Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
-            throw "DeskCast setup exited with code $($setup.ExitCode)."
+            throw "Display Cast setup exited with code $($setup.ExitCode)."
           }
 
-          $panel = Join-Path $env:ProgramFiles 'DeskCast/winui/DeskCast.Panel.exe'
+          $panel = Join-Path $env:ProgramFiles 'Display Cast/winui/DeskCast.Panel.exe'
           if (-not (Test-Path -LiteralPath $panel -PathType Leaf)) {
             throw 'The installer did not deploy the WinUI panel.'
           }
@@ -204,7 +204,7 @@ jobs:
             }
           }
           '@
-          $app = Start-Process -FilePath "$env:ProgramFiles/DeskCast/deskcast.exe" -PassThru
+          $app = Start-Process -FilePath "$env:ProgramFiles/Display Cast/deskcast.exe" -PassThru
           try {
             $panel = $null
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
