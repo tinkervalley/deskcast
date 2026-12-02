@@ -177,12 +177,39 @@ jobs:
           $profile = Join-Path $roaming 'deskcast/settings.json'
           New-Item -ItemType Directory -Path $legacy -Force | Out-Null
           Set-Content -LiteralPath (Join-Path $legacy 'settings.json') -Value '{"visible_devices":["CI migration test"]}'
+          # Tool windows may be excluded by Process.MainWindowHandle.
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class FlyoutCheck {
+            private delegate bool Callback(IntPtr window, IntPtr data);
+            [DllImport("user32.dll")] private static extern bool EnumWindows(Callback callback, IntPtr data);
+            [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+            [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+            [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+            [StructLayout(LayoutKind.Sequential)]
+            private struct Rect { public int Left, Top, Right, Bottom; }
+            public static bool VisiblePanel(uint pid) {
+              bool found = false;
+              EnumWindows((window, data) => {
+                uint owner;
+                GetWindowThreadProcessId(window, out owner);
+                if (owner != pid || !IsWindowVisible(window)) return true;
+                Rect bounds;
+                if (!GetWindowRect(window, out bounds) || bounds.Right - bounds.Left < 200 || bounds.Bottom - bounds.Top < 200) return true;
+                found = true;
+                return false;
+              }, IntPtr.Zero);
+              return found;
+            }
+          }
+          '@
           $app = Start-Process -FilePath "$env:ProgramFiles/DeskCast/deskcast.exe" -PassThru
           try {
             $panel = $null
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
               $panel = Get-Process 'DeskCast.Panel' -ErrorAction SilentlyContinue |
-                Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+                Where-Object { [FlyoutCheck]::VisiblePanel($_.Id) } | Select-Object -First 1
               if ($panel -or $app.HasExited) { break }
               Start-Sleep -Seconds 1
             }
