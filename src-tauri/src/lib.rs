@@ -19,6 +19,8 @@ pub mod supervisor;
 mod virtual_display;
 #[cfg(windows)]
 mod native_ui;
+#[cfg(windows)]
+mod tray_icon;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -752,8 +754,20 @@ fn spawn_network_watcher(app: AppHandle) {
         const TICK: Duration = Duration::from_secs(3);
         let mut ip = netwatch::primary_ip();
         let mut last = SystemTime::now();
+        #[cfg(windows)]
+        let mut tray_light_mode = tray_icon::uses_light_mode();
         loop {
             std::thread::sleep(TICK);
+            #[cfg(windows)]
+            {
+                let light_mode = tray_icon::uses_light_mode();
+                if light_mode != tray_light_mode {
+                    tray_light_mode = light_mode;
+                    if let Some(tray) = app.tray_by_id("main") {
+                        let _ = tray.set_icon(Some(tray_icon::icon(light_mode)));
+                    }
+                }
+            }
             let now = SystemTime::now();
             let sample = netwatch::Sample {
                 wall_gap: now.duration_since(last).unwrap_or(TICK),
@@ -1021,8 +1035,12 @@ pub fn run() {
             }
             let show_on_launch = !launch::is_autostart(&std::env::args().collect::<Vec<_>>());
             let menu = tray_menu(app.handle(), TrayItems::default())?;
+            #[cfg(windows)]
+            let icon = tray_icon::icon(tray_icon::uses_light_mode());
+            #[cfg(not(windows))]
+            let icon = app.default_window_icon().cloned().expect("bundle icon");
             TrayIconBuilder::with_id("main")
-                .icon(app.default_window_icon().cloned().expect("bundle icon"))
+                .icon(icon)
                 .tooltip("DeskCast")
                 .menu(&menu)
                 .show_menu_on_left_click(false)

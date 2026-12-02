@@ -421,18 +421,24 @@ public sealed partial class MainWindow : Window
 
     private async Task<string?> AskCode(string device, bool isPassword, string? message)
     {
-        var code = new TextBox { Header = "AirPlay code", MaxLength = 4, InputScope = new Microsoft.UI.Xaml.Input.InputScope
-            { Names = { new Microsoft.UI.Xaml.Input.InputScopeName(Microsoft.UI.Xaml.Input.InputScopeNameValue.Number) } } };
-        var password = new PasswordBox { Header = "AirPlay password" };
-        var panel = new StackPanel { Spacing = 8 };
+        var pin = isPassword ? null : new AirPlayPinEntry();
+        var password = isPassword ? new PasswordBox { Header = "AirPlay password" } : null;
+        var panel = new StackPanel { Spacing = 16 };
         panel.Children.Add(new TextBlock { Text = message ?? (isPassword
             ? "Enter the AirPlay password set on the device." : "Enter the four digits shown on the display."), TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(isPassword ? password : code);
+        if (pin is not null) panel.Children.Add(pin);
+        if (password is not null) panel.Children.Add(password);
         var dialog = MakeDialog(device, panel, "Connect");
+        dialog.DefaultButton = ContentDialogButton.Primary;
         dialog.IsPrimaryButtonEnabled = false;
-        code.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = code.Text.Length == 4 && code.Text.All(char.IsAsciiDigit);
-        password.PasswordChanged += (_, _) => dialog.IsPrimaryButtonEnabled = password.Password.Length != 0;
-        return await ShowDialog(dialog) == ContentDialogResult.Primary ? (isPassword ? password.Password : code.Text) : null;
+        if (pin is not null)
+        {
+            dialog.Opened += (_, _) => pin.FocusFirst();
+            pin.Changed += () => dialog.IsPrimaryButtonEnabled = pin.IsComplete;
+        }
+        if (password is not null)
+            password.PasswordChanged += (_, _) => dialog.IsPrimaryButtonEnabled = password.Password.Length != 0;
+        return await ShowDialog(dialog) == ContentDialogResult.Primary ? password?.Password ?? pin!.Code : null;
     }
 
     private async void PlayLinkClicked(object sender, RoutedEventArgs args)

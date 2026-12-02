@@ -68,18 +68,20 @@ public sealed partial class MainWindow
         var animate = !AppWindow.IsVisible && new UISettings().AnimationsEnabled;
         openingSlide?.Stop();
 
-        var distance = animate ? (int)Math.Round(12 * scale) : 0;
-        AppWindow.MoveAndResize(new RectInt32(bounds.X, bounds.Y + distance, bounds.Width, bounds.Height));
+        AppWindow.MoveAndResize(bounds);
+        var distance = animate ? (int)Math.Round(40 * DpiScale()) : 0;
+        if (distance > 0) AppWindow.Move(new PointInt32(bounds.X, bounds.Y + distance));
         Activate();
         if (distance <= 0) return;
 
-        var time = Stopwatch.StartNew();
+        var time = new Stopwatch();
         var timer = DispatcherQueue.CreateTimer();
         openingSlide = timer;
         timer.Interval = TimeSpan.FromMilliseconds(15);
         timer.Tick += (_, _) =>
         {
-            var progress = Math.Min(1, time.Elapsed.TotalMilliseconds / 145);
+            if (!time.IsRunning) time.Start();
+            var progress = Math.Min(1, time.Elapsed.TotalMilliseconds / 210);
             var offset = (int)Math.Round(distance * Math.Pow(1 - progress, 3));
             AppWindow.Move(new PointInt32(bounds.X, bounds.Y + offset));
             if (progress >= 1) timer.Stop();
