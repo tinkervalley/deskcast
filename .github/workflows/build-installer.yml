@@ -1,4 +1,4 @@
-name: Capture the two-step DeskCast flyout
+name: Check the four-digit DeskCast AirPlay prompt
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 302623db5a7d505e0afddfa9e2926240ae57959d
+          ref: d944c6ebdca74e85ecb74c69e613e3d6ec533103
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -158,7 +158,31 @@ jobs:
             if ($cast.method -ne 'mirror_start' -or $cast.params.target -ne '192.0.2.11' -or ($cast.params.virtual_resolution -join 'x') -ne '1920x1080') {
               throw 'Connect did not pass the selected device and Extend resolution to the backend.'
             }
-            $process.StandardInput.WriteLine((@{id=$cast.id;result=@{targets=@()}} | ConvertTo-Json -Depth 12 -Compress))
+            $target = @{ target = '192.0.2.11'; device = 'Conference Room TV'; phase = 'code'; credential = 'pin' }
+            $process.StandardInput.WriteLine((@{id=$cast.id;result=@{targets=@($target)}} | ConvertTo-Json -Depth 12 -Compress))
+            $process.StandardInput.WriteLine((@{event='mirror-status';payload=@{targets=@($target)}} | ConvertTo-Json -Depth 12 -Compress))
+            Start-Sleep -Seconds 2
+            $root = [Windows.Automation.AutomationElement]::FromHandle([DesktopCapture]::FindPanel($process.Id))
+            foreach ($i in 1..4) {
+              $name = "AirPlay code digit $i of 4"
+              $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)
+              $digit = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+              if (!$digit -or $digit.Current.BoundingRectangle.Width -lt 45 -or $digit.Current.BoundingRectangle.Height -lt 48) {
+                throw "PIN digit $i is missing or too small."
+              }
+            }
+            Save-Window (Join-Path $folder.FullName 'deskcast-airplay-code.png')
+            if (!(Click-Control $root 'AirPlay code digit 1 of 4')) { throw 'Could not focus the first digit.' }
+            [Windows.Forms.SendKeys]::SendWait('1234')
+            Start-Sleep -Milliseconds 400
+            [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            $line = $process.StandardOutput.ReadLineAsync()
+            if (!$line.Wait(10000) -or !$line.Result) { throw 'The code was not submitted.' }
+            $pin = $line.Result | ConvertFrom-Json
+            if ($pin.method -ne 'mirror_code' -or $pin.params.code -ne '1234') { throw 'DeskCast did not send the four entered digits.' }
+            $process.StandardInput.WriteLine((@{id=$pin.id;result=@{targets=@()}} | ConvertTo-Json -Depth 12 -Compress))
+            $process.StandardInput.WriteLine((@{event='mirror-status';payload=@{targets=@()}} | ConvertTo-Json -Depth 12 -Compress))
+            Start-Sleep -Milliseconds 400
             [Windows.Forms.SendKeys]::SendWait('{ESC}')
             Start-Sleep -Milliseconds 600
             if ([DesktopCapture]::FindPanel($process.Id) -ne [IntPtr]::Zero) { throw 'Escape did not dismiss the flyout.' }
@@ -170,6 +194,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DeskCast-connect-screenshots
+          name: DeskCast-pin-screenshots
           path: screenshots/*.png
           if-no-files-found: error
