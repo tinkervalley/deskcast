@@ -28,6 +28,8 @@ public sealed partial class MainWindow : Window
     private JsonElement displayDriver;
     private Device? selected;
     private bool ready;
+    private bool choosingConnection;
+    private bool loadingOptions;
     private bool refreshing;
     private bool sharing;
     private bool pairingScreen;
@@ -224,21 +226,59 @@ public sealed partial class MainWindow : Window
         }
         EmptyDevices.Visibility = Devices.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyDevices.Text = refreshing ? "Looking for AirPlay devices…" : "No devices found. Refresh or add a device by address from the menu.";
-        if (Devices.SelectedItem is null && Devices.Items.Count > 0) Devices.SelectedIndex = 0;
+        if (selected is null && choosingConnection) ShowConnectionPage(false, animate: false);
     }
 
     private async void DeviceChanged(object sender, SelectionChangedEventArgs args)
     {
         selected = (Devices.SelectedItem as ListViewItem)?.Tag as Device;
-        if (DeviceActions is null) return;
-        DeviceActions.Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible;
+        if (ContinueToConnection is null) return;
+        UpdateNavigation();
         DeviceName.Text = selected?.Name ?? "Choose a device";
-        ScreenActions.Visibility = ShareFooter.Visibility = selected?.CanScreen == true ? Visibility.Visible : Visibility.Collapsed;
+        ScreenActions.Visibility = selected?.CanScreen == true ? Visibility.Visible : Visibility.Collapsed;
         Media.Visibility = selected?.CanPlay == true ? Visibility.Visible : Visibility.Collapsed;
         PlayLink.Visibility = MediaUrl.Visibility = selected?.IsSpeaker == true ? Visibility.Collapsed : Visibility.Visible;
         RenderStatus();
-        if (selected?.CanScreen == true)
+        if (choosingConnection && selected?.CanScreen == true)
             await Try(LoadSharingOptions);
+    }
+
+    private async void ContinueClicked(object sender, RoutedEventArgs args)
+    {
+        if (selected is not { } device) return;
+        Notice.IsOpen = false;
+        loadingOptions = device.CanScreen;
+        ShowConnectionPage(true);
+        RenderStatus();
+        if (loadingOptions)
+            await Try(LoadSharingOptions);
+        loadingOptions = false;
+        RenderStatus();
+    }
+
+    private void BackClicked(object sender, RoutedEventArgs args)
+    {
+        Notice.IsOpen = false;
+        ShowConnectionPage(false);
+    }
+
+    private void UpdateNavigation()
+    {
+        DevicePage.Visibility = choosingConnection ? Visibility.Collapsed : Visibility.Visible;
+        ConnectionPage.Visibility = Back.Visibility = choosingConnection ? Visibility.Visible : Visibility.Collapsed;
+        HeaderIcon.Visibility = choosingConnection ? Visibility.Collapsed : Visibility.Visible;
+        ContinueToConnection.Visibility = !choosingConnection && selected is not null ? Visibility.Visible : Visibility.Collapsed;
+        ShareFooter.Visibility = choosingConnection && selected?.CanScreen == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ShowConnectionPage(bool show, bool animate = true)
+    {
+        choosingConnection = show;
+        UpdateNavigation();
+        if (show) ConnectionPage.ChangeView(null, 0, null, disableAnimation: true);
+        if (!animate) return;
+        AnimatePage(show ? ConnectionPage : DevicePage, show ? 38 : -38);
+        DispatcherQueue.TryEnqueue(() => (show ? Back : ContinueToConnection).Focus(FocusState.Programmatic));
     }
 
     private async Task LoadSharingOptions()
@@ -305,8 +345,8 @@ public sealed partial class MainWindow : Window
         var sending = IsSending(target);
         var extend = ShareMode.SelectedIndex == 1;
         var canUseMode = activeExtend is null || activeExtend == extend;
-        Share.IsEnabled = !sharing && !sending && canUseMode && (!extend || displayDriver.Flag("available"));
-        Share.Content = sending ? "Sharing screen" : "Start sharing";
+        Share.IsEnabled = !sharing && !loadingOptions && !sending && canUseMode && (!extend || displayDriver.Flag("available"));
+        Share.Content = sending ? "Sharing screen" : sharing ? "Connecting…" : "Connect";
         StopScreen.Visibility = sending ? Visibility.Visible : Visibility.Collapsed;
         var isPlaying = selected is not null && mediaStatus.ContainsKey(selected.Id);
         StopMedia.Visibility = isPlaying ? Visibility.Visible : Visibility.Collapsed;

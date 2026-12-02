@@ -5,8 +5,8 @@ DeskCast sends a Windows screen or media to AirPlay devices from the system tray
 ## Send a screen
 
 1. Click the DeskCast icon in the Windows notification area and choose a device. Click outside the flyout or press **Esc** to dismiss it.
-2. Select **Share screen**, then choose **Mirror** to share an existing display or **Extend** to create a second desktop for the TV.
-3. Start sharing. Pairing prompts appear when the target requires a code.
+2. Select a device and choose **Connect**. Choose **Mirror** to share an existing display or **Extend** to create a second desktop for the TV.
+3. Choose **Connect** again to start sharing. Pairing prompts appear when the target requires a code.
 
 ## Add a virtual display
 

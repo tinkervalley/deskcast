@@ -16,7 +16,11 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <FontIcon Glyph="&#xE7F4;" FontSize="18" />
+            <FontIcon x:Name="HeaderIcon" Glyph="&#xE7F4;" FontSize="18" />
+            <Button x:Name="Back" Click="BackClicked" Visibility="Collapsed" AutomationProperties.Name="Back to devices"
+                ToolTipService.ToolTip="Back to devices">
+                <FontIcon Glyph="&#xE72B;" FontSize="16" />
+            </Button>
             <TextBlock Grid.Column="1" Text="DeskCast" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
             <ProgressRing x:Name="Scanning" Grid.Column="2" Width="16" Height="16" IsActive="False" AutomationProperties.Name="Finding AirPlay devices" />
             <Button Grid.Column="3" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
@@ -32,20 +36,21 @@
                 </Button.Flyout>
             </Button>
         </Grid>
-        <Grid Grid.Row="1" Padding="18,14,18,12" RowSpacing="12">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
-            <StackPanel Spacing="6">
+        <Grid Grid.Row="1">
+            <Grid x:Name="DevicePage" Padding="18,14,18,12" RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
                 <TextBlock Text="Cast to a device" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                <ListView x:Name="Devices" MaxHeight="140" SelectionChanged="DeviceChanged" AutomationProperties.Name="AirPlay devices" />
-                <TextBlock x:Name="EmptyDevices" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                <ListView x:Name="Devices" Grid.Row="1" SelectionChanged="DeviceChanged" AutomationProperties.Name="AirPlay devices" />
+                <TextBlock x:Name="EmptyDevices" Grid.Row="1" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="Looking for AirPlay devices…" />
-            </StackPanel>
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="DeviceActions" Spacing="10" Visibility="Collapsed">
-                    <TextBlock x:Name="DeviceName" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" />
+            </Grid>
+            <ScrollViewer x:Name="ConnectionPage" Padding="18,14,18,12" Visibility="Collapsed"
+                VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="DeviceActions" Spacing="12">
+                    <TextBlock x:Name="DeviceName" TextWrapping="Wrap" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <StackPanel x:Name="ScreenActions" Spacing="8">
                         <RadioButtons x:Name="ShareMode" Header="Share screen" SelectedIndex="0" MaxColumns="2" SelectionChanged="ModeChanged">
                             <RadioButton Content="Mirror" />
@@ -76,12 +81,14 @@
         </Grid>
         <StackPanel Grid.Row="2" Spacing="8" Padding="18,8,18,14">
             <InfoBar x:Name="Notice" IsClosable="True" />
+            <Button x:Name="ContinueToConnection" Content="Connect" Click="ContinueClicked"
+                Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Visibility="Collapsed" />
             <Grid x:Name="ShareFooter" ColumnSpacing="8" Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button x:Name="Share" Content="Start sharing" Click="ShareClicked"
+                <Button x:Name="Share" Content="Connect" Click="ShareClicked"
                     Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" />
                 <Button x:Name="StopScreen" Grid.Column="1" Content="Stop sharing" Click="StopScreenClicked" Visibility="Collapsed" />
             </Grid>

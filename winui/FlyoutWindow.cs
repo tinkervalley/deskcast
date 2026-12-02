@@ -5,6 +5,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Graphics;
 using VirtualKey = Windows.System.VirtualKey;
 using Windows.UI.ViewManagement;
@@ -15,6 +16,7 @@ public sealed partial class MainWindow
 {
     private DispatcherQueueTimer? openingSlide;
     private bool isWindowActive;
+    private Storyboard? pageSlide;
 
     private void ConfigureFlyout()
     {
@@ -85,6 +87,28 @@ public sealed partial class MainWindow
         timer.Start();
     }
 
+    private void AnimatePage(FrameworkElement page, double offset)
+    {
+        pageSlide?.Stop();
+        if (!new UISettings().AnimationsEnabled) return;
+        var translation = new TranslateTransform();
+        page.RenderTransform = translation;
+        var transition = new DoubleAnimation
+        {
+            From = offset,
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(175),
+            EnableDependentAnimation = true,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        Storyboard.SetTarget(transition, translation);
+        Storyboard.SetTargetProperty(transition, nameof(TranslateTransform.X));
+        var slide = new Storyboard();
+        slide.Children.Add(transition);
+        pageSlide = slide;
+        slide.Begin();
+    }
+
     private RectInt32 DefaultBounds(double scale)
     {
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
@@ -103,7 +127,10 @@ public sealed partial class MainWindow
     private void HidePanel()
     {
         openingSlide?.Stop();
+        pageSlide?.Stop();
         AppWindow.Hide();
+        ShowConnectionPage(false, animate: false);
+        Devices.SelectedIndex = -1;
     }
 
     private void DismissFlyout(bool dismissed)
