@@ -1,4 +1,4 @@
-name: Capture DeskCast WinUI screenshots
+name: Capture the DeskCast tray flyout
 
 on:
   workflow_dispatch:
@@ -12,23 +12,42 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: DeskCast-Windows-x64
-          run-id: 46793140879
-          github-token: ${{ github.token }}
-          path: installer
+          ref: 94d04b8fc7463e0eebf2ad4b65cb9293a590a592
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish the native panel
+        run: dotnet publish winui/DeskCast.Panel.csproj -c Release -r win-x64 -o winui/publish
       - name: Capture the native panel
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          Add-Type -AssemblyName System.Drawing,UIAutomationClient,UIAutomationTypes
+          Add-Type -AssemblyName System.Drawing,System.Windows.Forms,UIAutomationClient,UIAutomationTypes
           Add-Type @'
           using System;
           using System.Runtime.InteropServices;
           public static class DesktopCapture {
             [StructLayout(LayoutKind.Sequential)]
             public struct Rect { public int Left, Top, Right, Bottom; }
+            private delegate bool Callback(IntPtr window, IntPtr data);
+            [DllImport("user32.dll")] private static extern bool EnumWindows(Callback callback, IntPtr data);
+            [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+            [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+            public static IntPtr FindPanel(uint pid) {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows((window, data) => {
+                uint actual;
+                GetWindowThreadProcessId(window, out actual);
+                if (actual != pid || !IsWindowVisible(window)) return true;
+                Rect bounds;
+                if (!GetWindowRect(window, out bounds) || bounds.Right - bounds.Left < 200 || bounds.Bottom - bounds.Top < 200) return true;
+                found = window;
+                return false;
+              }, IntPtr.Zero);
+              return found;
+            }
             [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
@@ -38,12 +57,13 @@ jobs:
           }
           '@
           [void][DesktopCapture]::SetProcessDPIAware()
-          $setup = Get-ChildItem installer -Filter '*-setup.exe' | Select-Object -First 1
-          & "$env:ProgramFiles/7-Zip/7z.exe" x $setup.FullName '-opayload' -y | Select-Object -Last 6
-          if ($LASTEXITCODE -ne 0) { throw 'Could not extract the installer.' }
-          $exe = (Resolve-Path 'payload/winui/DeskCast.Panel.exe').Path
+          $exe = (Resolve-Path 'winui/publish/DeskCast.Panel.exe').Path
           $start = New-Object Diagnostics.ProcessStartInfo
           $start.FileName = $exe
+          $work = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+          $x = $work.Right - 430
+          $y = $work.Bottom - 524
+          $start.Arguments = "$x $y 420 514"
           $start.WorkingDirectory = Split-Path -Parent $exe
           $start.UseShellExecute = $false
           $start.RedirectStandardInput = $true
@@ -52,7 +72,7 @@ jobs:
           $process = [Diagnostics.Process]::Start($start)
           function Save-Window([string] $path) {
             $process.Refresh()
-            $handle = $process.MainWindowHandle
+            $handle = [DesktopCapture]::FindPanel($process.Id)
             if ($handle -eq [IntPtr]::Zero) { throw 'The WinUI window is unavailable.' }
             [void][DesktopCapture]::SetForegroundWindow($handle)
             Start-Sleep -Milliseconds 700
@@ -60,6 +80,7 @@ jobs:
             if ([DesktopCapture]::DwmGetWindowAttribute($handle, 9, [ref]$bounds, 16) -ne 0) {
               if (![DesktopCapture]::GetWindowRect($handle, [ref]$bounds)) { throw 'Could not read window bounds.' }
             }
+            if ([Math]::Abs($bounds.Left - $x) -gt 8 -or [Math]::Abs($bounds.Top - $y) -gt 8) { throw 'The flyout did not use the tray bounds.' }
             $width = $bounds.Right - $bounds.Left
             $height = $bounds.Bottom - $bounds.Top
             if ($width -le 0 -or $height -le 0) { throw 'Invalid window bounds.' }
@@ -113,19 +134,23 @@ jobs:
               }
             }
             Start-Sleep -Seconds 2
-            Save-Window (Join-Path $folder.FullName 'deskcast-winui.png')
+            Save-Window (Join-Path $folder.FullName 'deskcast-tray-flyout.png')
             $process.Refresh()
-            $root = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+            $root = [Windows.Automation.AutomationElement]::FromHandle([DesktopCapture]::FindPanel($process.Id))
             if ((Click-Control $root 'Extend') -and (Click-Control $root 'Advanced')) {
-              Save-Window (Join-Path $folder.FullName 'deskcast-winui-advanced.png')
+              Save-Window (Join-Path $folder.FullName 'deskcast-tray-advanced.png')
             }
+            [Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Start-Sleep -Milliseconds 600
+            if ([DesktopCapture]::FindPanel($process.Id) -ne [IntPtr]::Zero) { throw 'Escape did not dismiss the flyout.' }
           } finally {
             if (!$process.HasExited) { $process.Kill() }
             $process.WaitForExit()
             Write-Output $process.StandardError.ReadToEnd()
           }
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: DeskCast-WinUI-screenshots
+          name: DeskCast-tray-screenshots
           path: screenshots/*.png
           if-no-files-found: error
