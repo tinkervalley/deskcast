@@ -1,4 +1,4 @@
-name: Capture the DeskCast tray flyout
+name: Capture the two-step DeskCast flyout
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: aa83f7e510b0357d8b5cff9526a7fdec84e974d6
+          ref: 302623db5a7d505e0afddfa9e2926240ae57959d
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -126,6 +126,12 @@ jobs:
               $process.StandardInput.WriteLine((@{id=$request.id; result=$result} | ConvertTo-Json -Depth 12 -Compress))
               if ($request.method -eq 'sender_send' -and $request.params.command.cmd -eq 'scan') {
                 $process.StandardInput.WriteLine((@{event='sender-event';payload=@{id=$request.params.command.id;event='devices';devices=$devices}} | ConvertTo-Json -Depth 12 -Compress))
+                Start-Sleep -Seconds 1
+                $root = [Windows.Automation.AutomationElement]::FromHandle([DesktopCapture]::FindPanel($process.Id))
+                if (Click-Control $root 'Connect') { throw 'Connect was visible before selecting a device.' }
+                if (!(Click-Control $root 'Conference Room TV')) { throw 'Could not select the sample device.' }
+                Save-Window (Join-Path $folder.FullName 'deskcast-select-device.png')
+                if (!(Click-Control $root 'Connect')) { throw 'Selecting the device did not reveal Connect.' }
               }
               if ($request.method -in 'mirror_displays','virtual_display_status','mirror_capabilities') {
                 if (!$sharingResponses) { $sharingResponses = @{} }
@@ -134,12 +140,25 @@ jobs:
               }
             }
             Start-Sleep -Seconds 2
-            Save-Window (Join-Path $folder.FullName 'deskcast-tray-flyout.png')
+            Save-Window (Join-Path $folder.FullName 'deskcast-connect-options.png')
             $process.Refresh()
             $root = [Windows.Automation.AutomationElement]::FromHandle([DesktopCapture]::FindPanel($process.Id))
             if ((Click-Control $root 'Extend') -and (Click-Control $root 'Advanced')) {
-              Save-Window (Join-Path $folder.FullName 'deskcast-tray-advanced.png')
+              Save-Window (Join-Path $folder.FullName 'deskcast-connect-advanced.png')
             }
+            if (!(Click-Control $root 'Connect')) { throw 'The connection screen has no Connect button.' }
+            $line = $process.StandardOutput.ReadLineAsync()
+            if (!$line.Wait(10000) -or !$line.Result) { throw 'Connect did not save the requested settings.' }
+            $options = $line.Result | ConvertFrom-Json
+            if ($options.method -ne 'set_mirror_options') { throw "Unexpected settings command: $($options.method)" }
+            $process.StandardInput.WriteLine((@{id=$options.id;result=@{mirror=$options.params.options}} | ConvertTo-Json -Depth 12 -Compress))
+            $line = $process.StandardOutput.ReadLineAsync()
+            if (!$line.Wait(10000) -or !$line.Result) { throw 'Connect did not start sharing.' }
+            $cast = $line.Result | ConvertFrom-Json
+            if ($cast.method -ne 'mirror_start' -or $cast.params.target -ne '192.0.2.11' -or ($cast.params.virtual_resolution -join 'x') -ne '1920x1080') {
+              throw 'Connect did not pass the selected device and Extend resolution to the backend.'
+            }
+            $process.StandardInput.WriteLine((@{id=$cast.id;result=@{targets=@()}} | ConvertTo-Json -Depth 12 -Compress))
             [Windows.Forms.SendKeys]::SendWait('{ESC}')
             Start-Sleep -Milliseconds 600
             if ([DesktopCapture]::FindPanel($process.Id) -ne [IntPtr]::Zero) { throw 'Escape did not dismiss the flyout.' }
@@ -151,6 +170,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DeskCast-tray-screenshots
+          name: DeskCast-connect-screenshots
           path: screenshots/*.png
           if-no-files-found: error
