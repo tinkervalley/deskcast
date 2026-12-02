@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 94d04b8fc7463e0eebf2ad4b65cb9293a590a592
+          ref: aa83f7e
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
