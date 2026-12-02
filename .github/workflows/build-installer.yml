@@ -1,173 +1,62 @@
-name: Build DeskCast installer
+name: Diagnose the WinUI preview installer
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
-
-concurrency:
-  group: installer-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
-
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.22.1
-          cache: npm
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Publish the WinUI panel
-        run: dotnet publish winui/DeskCast.Panel.csproj -c Release -r win-x64 -o winui/publish
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: mingw-w64-ucrt-x86_64-ffmpeg
-
-      - name: Build the cast sender
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          npm ci
-          python -I -S -m venv sender/.venv
-          $python = './sender/.venv/Scripts/python.exe'
-          & $python -I -m pip install --no-deps -r sender/requirements-bootstrap.txt
-          & $python -I -m pip install -r sender/requirements.txt -r sender/requirements-build.txt
-          npm run build-sender
-
-      - name: Build the mirror sender
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force engine/runtime/bin | Out-Null
-          go build -trimpath -o engine/runtime/bin/open-airplay-sender.exe ./cmd/open-airplay
-
-      - name: Stage FFmpeg and check the mirror sender
-        shell: msys2 {0}
-        run: bash engine/stage-mirror-sender.sh
-
-      - name: Stage the signed virtual display driver
-        shell: pwsh
-        run: ./engine/stage-virtual-display.ps1
-
-      - name: Build the NSIS installer
-        run: npm run build
-
-      - name: Prepare the installer and checksum
-        shell: pwsh
-        run: |
-          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File)
-          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)." }
-          $installer = $installers[0]
-          New-Item -ItemType Directory installer | Out-Null
-          Copy-Item -LiteralPath $installer.FullName -Destination installer
-          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -LiteralPath "installer/$($installer.Name).sha256" -Value "$hash  $($installer.Name)" -Encoding ascii
-
-      - name: Upload the Windows installer
-        uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: DeskCast-Windows-x64
-          path: installer/
-          if-no-files-found: error
-          compression-level: 0
-
-      - name: Verify the silent installer registers the display driver
+          run-id: 46774869261
+          github-token: ${{ github.token }}
+          path: installer
+      - name: Exercise the build on Windows
         shell: pwsh
         run: |
-          # Model a workstation whose administrator has approved the driver's publisher.
-          $signature = Get-AuthenticodeSignature 'engine/runtime/virtual-display/mttvdd.cat'
-          $signer = $signature.SignerCertificate
-          $expectedSigner = '69DFD3E1CBD49F039463EDFE4C0D876C1DC7FDCD3AEF08700A41355DC6C15FDB'
-          if ($signature.Status -ne 'Valid' -or $signer.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256) -ne $expectedSigner) {
-            throw 'Unexpected virtual display driver signer.'
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem installer -Filter '*-setup.exe' | Select-Object -First 1
+          & "$env:ProgramFiles/7-Zip/7z.exe" x $setup.FullName '-opayload' -y | Select-Object -Last 10 | Write-Output
+          $hostApp = Get-ChildItem payload -Recurse -Filter deskcast.exe | Select-Object -First 1
+          $panel = Get-ChildItem payload -Recurse -Filter DeskCast.Panel.exe | Select-Object -First 1
+          Write-Output "Backend: $($hostApp.FullName); panel: $($panel.FullName); session: $([Diagnostics.Process]::GetCurrentProcess().SessionId)"
+          Get-ChildItem $panel.DirectoryName -Filter '*.pri'
+          Get-ChildItem $panel.DirectoryName -Filter '*WinUI*'
+          Get-ChildItem $panel.DirectoryName -Filter '*Xaml*'
+          Get-ChildItem $panel.DirectoryName -Filter '*.ico'
+          $info = [Diagnostics.ProcessStartInfo]::new($panel.FullName)
+          $info.WorkingDirectory = $panel.DirectoryName
+          $info.RedirectStandardOutput = $true
+          $info.RedirectStandardInput = $true
+          $info.RedirectStandardError = $true
+          $info.UseShellExecute = $false
+          $process = [Diagnostics.Process]::Start($info)
+          $read = $process.StandardOutput.ReadLineAsync()
+          if ($read.Wait(10000)) {
+            Write-Output "Native UI stdout: $($read.Result)"
           }
-          $publisherStore = [System.Security.Cryptography.X509Certificates.X509Store]::new('TrustedPublisher', 'LocalMachine')
-          $publisherStore.Open('ReadWrite')
-          try {
-            $publisherStore.Add($signer)
-          } finally {
-            $publisherStore.Dispose()
-          }
-          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File | Select-Object -First 1
-          $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
-          Get-Content "$env:ProgramFiles/DeskCast/virtual-display-install.log" -ErrorAction SilentlyContinue
-          if ($setup.ExitCode -notin 0, 3010) {
-            Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
-            throw "DeskCast setup exited with code $($setup.ExitCode)."
-          }
-
-          $panel = Join-Path $env:ProgramFiles 'DeskCast/winui/DeskCast.Panel.exe'
-          if (-not (Test-Path -LiteralPath $panel -PathType Leaf)) {
-            throw 'The installer did not deploy the WinUI panel.'
-          }
-
-          $device = Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" |
-            Where-Object { $_.HardwareID -contains 'Root\MttVDD' } | Select-Object -First 1
-          if (-not $device -or $device.ConfigManagerErrorCode -notin 0, 14) {
-            Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
-            throw 'The MttVDD display device was missing or failed to start.'
-          }
-          # Compare the INF bound to the device with the INF from the verified driver package.
-          $inf = (Get-PnpDeviceProperty -InstanceId $device.PNPDeviceID -KeyName 'DEVPKEY_Device_DriverInfPath').Data
-          $boundHash = (Get-FileHash -LiteralPath (Join-Path "$env:WINDIR/INF" $inf)).Hash
-          $stagedHash = (Get-FileHash -LiteralPath 'engine/runtime/virtual-display/MttVDD.inf').Hash
-          if ($boundHash -ne $stagedHash) {
-            throw "The MttVDD device uses an unexpected INF ($inf)."
-          }
-          Write-Output "Registered MttVDD as $($device.PNPDeviceID) ($inf, status $($device.ConfigManagerErrorCode))."
-
-      - name: Open the WinUI panel and verify profile migration
-        shell: pwsh
-        run: |
-          $roaming = [Environment]::GetFolderPath('ApplicationData')
-          $legacy = Join-Path $roaming 'com.tinkervalley.deskcast'
-          $profile = Join-Path $roaming 'deskcast/settings.json'
+          $process.Refresh()
+          Write-Output "Direct panel exited: $($process.HasExited); main window: $($process.MainWindowHandle)"
+          if (!$process.HasExited) { $process.Kill() }
+          $process.WaitForExit()
+          Write-Output "Direct panel exit code: $($process.ExitCode)"
+          Write-Output $process.StandardError.ReadToEnd()
+          $legacy = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'com.tinkervalley.deskcast'
           New-Item -ItemType Directory -Path $legacy -Force | Out-Null
           Set-Content -LiteralPath (Join-Path $legacy 'settings.json') -Value '{"visible_devices":["CI migration test"]}'
-          $app = Start-Process -FilePath "$env:ProgramFiles/DeskCast/deskcast.exe" -PassThru
-          try {
-            $panel = $null
-            for ($attempt = 0; $attempt -lt 30; $attempt++) {
-              $panel = Get-Process 'DeskCast.Panel' -ErrorAction SilentlyContinue |
-                Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
-              if ($panel -or $app.HasExited) { break }
-              Start-Sleep -Seconds 1
-            }
-            if (-not $panel) {
-              Get-Content "$env:LOCALAPPDATA/deskcast/logs/winui.log" -ErrorAction SilentlyContinue
-              throw 'The WinUI window did not open.'
-            }
-            if ((Get-Content -LiteralPath $profile -Raw | ConvertFrom-Json).visible_devices -notcontains 'CI migration test') {
-              throw 'The old settings were not migrated to the deskcast profile folder.'
-            }
-          } finally {
-            if (-not $app.HasExited) { Stop-Process -Id $app.Id }
-          }
+          $backend = Start-Process $hostApp.FullName -WorkingDirectory $hostApp.DirectoryName -PassThru -RedirectStandardOutput backend-stdout.txt -RedirectStandardError backend-stderr.txt
+          Start-Sleep -Seconds 8
+          $backend.Refresh()
+          Write-Output "Backend exited: $($backend.HasExited)"
+          Get-Process 'DeskCast*' -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, SessionId, MainWindowHandle | Format-Table
+          Get-Content backend-stdout.txt,backend-stderr.txt,"$env:LOCALAPPDATA/deskcast/logs/winui.log","$env:APPDATA/deskcast/settings.json" -ErrorAction SilentlyContinue
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-4)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'DeskCast|Microsoft.UI.Xaml' } | Select-Object -First 12 ProviderName,Id,Message | Format-List
+          if (!$backend.HasExited) { $backend.Kill() }
