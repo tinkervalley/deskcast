@@ -1,10 +1,10 @@
-# DeskCast
+# Display Cast
 
-DeskCast sends a Windows screen or media to AirPlay devices from the system tray. It is a send-only fork of [open-airplay](https://github.com/parsakhaz/open-airplay).
+Display Cast sends a Windows screen or media to AirPlay devices from the system tray. It is a send-only fork of [open-airplay](https://github.com/parsakhaz/open-airplay).
 
 ## Send a screen
 
-1. Click the DeskCast icon in the Windows notification area and choose a device. Click outside the flyout or press **Esc** to dismiss it.
+1. Click the Display Cast icon in the Windows notification area and choose a device. Click outside the flyout or press **Esc** to dismiss it.
 2. Select a device and choose **Connect**. Choose **Mirror** to share an existing display or **Extend** to create a second desktop for the TV.
 3. Choose **Connect** again to start sharing. Pairing prompts appear when the target requires a code.
 
@@ -14,7 +14,7 @@ The Windows installer bundles the code-signed x64 [Virtual Display Driver](https
 
 For unattended installs with `/S`, approve the driver signing certificate in the computer's **Trusted Publishers** store through Group Policy before running setup.
 
-**Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. DeskCast disconnects its bundled virtual display when the last Extend stream stops. The driver stays installed.
+**Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. Display Cast disconnects its bundled virtual display when the last Extend stream stops. The driver stays installed.
 
 Virtual display support needs a Windows and Apple TV pilot before workstation deployment. Check that Windows uses the new display as an extension, the TV shows that display only, a custom resolution such as 1600 × 900 works, and the display disappears after removal or exit.
 
@@ -24,7 +24,7 @@ Open **Settings → Visible devices** and enter one device name or address per l
 
 Right-click a device and choose **Hide device** to hide it for your profile. Choose **More → Show hidden devices** to see hidden devices and right-click them to unhide them. The configured visibility list still applies.
 
-To provision this setting, set the top-level `visible_devices` array in each user's `%APPDATA%\deskcast\settings.json`. Device identifiers also work. DeskCast migrates existing Windows settings on launch and writes logs to `%LOCALAPPDATA%\deskcast\logs`.
+To provision this setting, set the top-level `visible_devices` array in each user's `%APPDATA%\deskcast\settings.json`. Device identifiers also work. Display Cast migrates existing Windows settings on launch and writes logs to `%LOCALAPPDATA%\deskcast\logs`.
 
 ```json
 {
@@ -34,11 +34,11 @@ To provision this setting, set the top-level `visible_devices` array in each use
 
 ## Build the Windows installer
 
-The [Build DeskCast installer workflow](https://github.com/tinkervalley/deskcast/actions/workflows/build-installer.yml) runs on pushes to `main` and can also be started with **Run workflow**. Download **DeskCast-Windows-x64** from the completed run's **Artifacts** section for the NSIS installer and its SHA-256 checksum.
+The [Windows installer workflow](https://github.com/tinkervalley/deskcast/actions/workflows/build-installer.yml) runs on pushes to `main` and can also be started with **Run workflow**. Download **DeskCast-Windows-x64** from the completed run's **Artifacts** section for the NSIS installer and its SHA-256 checksum.
 
 ### Build locally
 
-Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, .NET 10, and MSYS2 UCRT64. DeskCast keeps the upstream sender protocol and sidecar layout.
+Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, .NET 10, and MSYS2 UCRT64. Display Cast keeps the upstream sender protocol and sidecar layout.
 
 1. Run `npm ci` from the repository root. Create `sender/.venv` with Python, install `sender/requirements-bootstrap.txt`, `sender/requirements.txt`, and `sender/requirements-build.txt` into it, then run `npm run build-sender`.
 2. Create `engine/runtime/bin` and build the mirror sender with `go build -trimpath -o engine/runtime/bin/open-airplay-sender.exe ./cmd/open-airplay`.
@@ -47,4 +47,4 @@ Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, .NET 10, and MSYS2 
 
 ## Credits and license
 
-DeskCast builds on [open-airplay](https://github.com/parsakhaz/open-airplay), [doubletake](https://github.com/omarroth/doubletake), and [pyatv](https://github.com/postlund/pyatv). See [NOTICE](NOTICE) and the upstream [research timeline](docs/timeline.html) for component credits and provenance. Licensed under [GPL-3.0](LICENSE). AirPlay and Apple TV are trademarks of Apple Inc.
+Display Cast builds on [open-airplay](https://github.com/parsakhaz/open-airplay), [doubletake](https://github.com/omarroth/doubletake), and [pyatv](https://github.com/postlund/pyatv). See [NOTICE](NOTICE) and the upstream [research timeline](docs/timeline.html) for component credits and provenance. Licensed under [GPL-3.0](LICENSE). AirPlay and Apple TV are trademarks of Apple Inc.

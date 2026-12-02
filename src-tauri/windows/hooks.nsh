@@ -56,6 +56,8 @@ Var OapUpgrade
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; Keep the original installer registration key so Windows can upgrade existing copies in place.
+  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "Display Cast"
   nsExec::Exec 'netsh advfirewall firewall delete rule name="${OAP_FW_SENDER_RULE}"'
   Pop $0
   nsExec::Exec 'netsh advfirewall firewall add rule name="${OAP_FW_SENDER_RULE}" dir=in action=allow program="$INSTDIR\engine\bin\open-airplay-sender.exe" enable=yes profile=any'
@@ -80,7 +82,7 @@ Var OapUpgrade
       SetErrorLevel 3010
     ${ElseIf} $0 != 0
       SetErrorLevel 1
-      MessageBox MB_ICONEXCLAMATION|MB_OK "DeskCast installed, but Windows could not install its virtual display driver. Open the installer details for the error.$\r$\n$1" /SD IDOK
+      MessageBox MB_ICONEXCLAMATION|MB_OK "Display Cast installed, but Windows could not install its virtual display driver. Open the installer details for the error.$\r$\n$1" /SD IDOK
     ${EndIf}
   ${EndIf}
 !macroend

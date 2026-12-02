@@ -337,7 +337,7 @@ fn sender_log_line(app: &AppHandle, line: &str) {
     }
 }
 
-const CASTING_UNAVAILABLE: &str = "Casting isn't available. Reinstall DeskCast to fix it.";
+const CASTING_UNAVAILABLE: &str = "Casting isn't available. Reinstall Display Cast to fix it.";
 const CASTING_STOPPED: &str = "Casting stopped unexpectedly. Try again.";
 
 type SenderSlot<'a> = std::sync::MutexGuard<'a, Option<(u64, SenderSidecar)>>;
@@ -1041,7 +1041,7 @@ pub fn run() {
             let icon = app.default_window_icon().cloned().expect("bundle icon");
             TrayIconBuilder::with_id("main")
                 .icon(icon)
-                .tooltip("DeskCast")
+                .tooltip("Display Cast")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {

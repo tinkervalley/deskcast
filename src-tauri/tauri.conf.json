@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "DeskCast",
+        "title": "Display Cast",
         "width": 340,
         "height": 420,
         "decorations": false,

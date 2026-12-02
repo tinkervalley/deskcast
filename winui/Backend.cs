@@ -44,7 +44,7 @@ internal sealed class Backend
         finally
         {
             foreach (var waiter in pending.Values)
-                waiter.TrySetException(new IOException("DeskCast disconnected."));
+                waiter.TrySetException(new IOException("Display Cast disconnected."));
             queue.TryEnqueue(() => Disconnected?.Invoke());
         }
     });

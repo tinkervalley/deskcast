@@ -542,7 +542,7 @@ public sealed partial class MainWindow : Window
 
     private async void SettingsClicked(object sender, RoutedEventArgs args) => await Try(async () =>
     {
-        var start = new ToggleSwitch { Header = "Start DeskCast at sign-in", IsOn = prefs.Flag("start_at_login") };
+        var start = new ToggleSwitch { Header = "Start Display Cast at sign-in", IsOn = prefs.Flag("start_at_login") };
         var devices = new TextBox { Header = "Visible devices", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             MinHeight = 96, Text = string.Join(Environment.NewLine, prefs.Strings("visible_devices")) };
         var panel = new StackPanel { Spacing = 10 };
