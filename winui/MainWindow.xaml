@@ -54,7 +54,7 @@
                         <TextBlock x:Name="DriverHelp" Text="Extend requires the DeskCast virtual display driver."
                             TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed" />
                         <ComboBox x:Name="Displays" Header="Display" HorizontalAlignment="Stretch" />
-                        <Expander x:Name="Advanced" Header="Advanced" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <Expander x:Name="Advanced" Header="Advanced" Expanding="AdvancedExpanding" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                             <StackPanel x:Name="Options" Spacing="10" Padding="0,4,0,4" />
                         </Expander>
                     </StackPanel>

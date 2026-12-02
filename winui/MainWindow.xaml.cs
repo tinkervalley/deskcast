@@ -546,6 +546,15 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void AdvancedExpanding(Expander sender, ExpanderExpandingEventArgs args)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            var firstOption = ShareMode.SelectedIndex == 1 ? resolution : frameRate;
+            firstOption?.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.3 });
+        });
+    }
+
     private void ModeChanged(object sender, SelectionChangedEventArgs args) => RenderStatus();
     private async void RefreshClicked(object sender, RoutedEventArgs args) => await Refresh();
     private void ShowHiddenClicked(object sender, RoutedEventArgs args) => RenderDevices();
