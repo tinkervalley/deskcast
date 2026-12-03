@@ -73,8 +73,17 @@ Var OapUpgrade
     FileWrite $2 "$1$\r$\n"
     FileClose $2
     ${If} $0 == 0
-      ExecWait '"$INSTDIR\deskcast.exe" --park-virtual-display' $2
-      DetailPrint "Disconnecting the idle virtual display: exit code $2"
+      nsExec::ExecToStack /TIMEOUT=20000 '"$INSTDIR\deskcast.exe" --park-virtual-display'
+      Pop $0
+      Pop $1
+      DetailPrint "Disconnecting the idle virtual display (exit $0): $1"
+      FileOpen $2 "$INSTDIR\virtual-display-install.log" a
+      FileSeek $2 0 END
+      FileWrite $2 "Disconnecting the idle virtual display (exit $0): $1$\r$\n"
+      FileClose $2
+      ${If} $0 != 0
+        MessageBox MB_ICONEXCLAMATION|MB_OK "Windows left the virtual display connected. Display Cast will retry when it starts. See virtual-display-install.log in the installation folder for details." /SD IDOK
+      ${EndIf}
     ${ElseIf} $0 == 3010
       SetRebootFlag true
       SetErrorLevel 3010

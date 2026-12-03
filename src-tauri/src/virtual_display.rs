@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const RESOLUTIONS: [(u32, u32); 5] = [
     (1280, 720),
@@ -15,9 +15,113 @@ pub struct Status {
     pub resolutions: Vec<(u32, u32)>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Profile {
+    pub resolution: (u32, u32),
+    pub placement: Option<Placement>,
+}
+
+#[cfg(any(windows, test))]
+impl Profile {
+    pub fn after_session(
+        self,
+        requested: (u32, u32),
+        starting_placement: Option<&Placement>,
+        previous: Option<&Self>,
+    ) -> Self {
+        let previous_placement = previous.and_then(|saved| saved.placement.as_ref());
+        let placement = match self.placement {
+            Some(placement) if previous_placement.is_none() || Some(&placement) != starting_placement => Some(placement),
+            _ => previous_placement.cloned(),
+        };
+        let resolution = if RESOLUTIONS.contains(&self.resolution) { self.resolution } else { requested };
+        Self { resolution, placement }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Placement {
+    anchor: String,
+    edge: Edge,
+    offset: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Edge {
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
+#[cfg(any(windows, test))]
+mod layout {
+    use super::{Edge, Placement};
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Rect {
+        pub x: i32,
+        pub y: i32,
+        pub width: i32,
+        pub height: i32,
+    }
+
+    impl Rect {
+        pub fn right(self) -> i32 {
+            self.x + self.width
+        }
+
+        fn bottom(self) -> i32 {
+            self.y + self.height
+        }
+
+        fn overlaps(self, other: Self) -> bool {
+            self.x < other.right() && other.x < self.right()
+                && self.y < other.bottom() && other.y < self.bottom()
+        }
+    }
+
+    pub(super) type Monitor = (Option<String>, Rect);
+
+    pub(super) fn remember(monitors: &[Monitor], screen: Rect) -> Option<Placement> {
+        monitors.iter().filter_map(|(id, anchor)| {
+            let id = id.as_ref()?;
+            let (edge, offset, overlap) = if screen.right() == anchor.x || screen.x == anchor.right() {
+                let edge = if screen.right() == anchor.x { Edge::Left } else { Edge::Right };
+                let overlap = screen.bottom().min(anchor.bottom()) - screen.y.max(anchor.y);
+                (edge, screen.y - anchor.y, overlap)
+            } else if screen.bottom() == anchor.y || screen.y == anchor.bottom() {
+                let edge = if screen.bottom() == anchor.y { Edge::Above } else { Edge::Below };
+                let overlap = screen.right().min(anchor.right()) - screen.x.max(anchor.x);
+                (edge, screen.x - anchor.x, overlap)
+            } else {
+                return None;
+            };
+            (overlap > 0).then(|| (overlap, Placement { anchor: id.clone(), edge, offset }))
+        }).max_by_key(|(overlap, _)| *overlap).map(|(_, placement)| placement)
+    }
+
+    pub(super) fn restore(monitors: &[Monitor], placement: &Placement, size: (u32, u32)) -> Option<(i32, i32)> {
+        let (_, anchor) = monitors.iter().find(|(id, _)| id.as_deref() == Some(&placement.anchor))?;
+        let (width, height) = (size.0 as i32, size.1 as i32);
+        let vertical = || anchor.y + placement.offset.clamp(1 - height, anchor.height - 1);
+        let horizontal = || anchor.x + placement.offset.clamp(1 - width, anchor.width - 1);
+        let (x, y) = match placement.edge {
+            Edge::Left => (anchor.x - width, vertical()),
+            Edge::Right => (anchor.right(), vertical()),
+            Edge::Above => (horizontal(), anchor.y - height),
+            Edge::Below => (horizontal(), anchor.bottom()),
+        };
+        let screen = Rect { x, y, width, height };
+        monitors.iter().all(|(_, other)| !screen.overlaps(*other)).then_some((x, y))
+    }
+}
+
 #[cfg(windows)]
 pub mod windows {
     use std::ptr::{null, null_mut};
+    use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Devices::Display::{
         DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
@@ -34,6 +138,10 @@ pub mod windows {
         DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
     };
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
+
+    use super::{layout::{self, Monitor, Rect}, Placement};
 
     pub struct Display {
         pub name: String,
@@ -56,11 +164,13 @@ pub mod windows {
         String::from_utf16_lossy(wide.split(|ch| *ch == 0).next().unwrap_or_default())
     }
 
+    fn is_virtual(device: &DISPLAY_DEVICEW) -> bool {
+        text(&device.DeviceID).to_ascii_lowercase().contains(r"root\mttvdd")
+            || text(&device.DeviceString).eq_ignore_ascii_case("Virtual Display Driver")
+    }
+
     fn virtual_devices() -> impl Iterator<Item = DISPLAY_DEVICEW> {
-        devices().filter(|device| {
-            text(&device.DeviceID).to_ascii_lowercase().contains(r"root\mttvdd")
-                || text(&device.DeviceString).eq_ignore_ascii_case("Virtual Display Driver")
-        })
+        devices().filter(is_virtual)
     }
 
     pub fn available() -> bool {
@@ -81,19 +191,60 @@ pub mod windows {
         result == 0 && text(&data).eq_ignore_ascii_case(&expected)
     }
 
-    /// A newly installed driver exposes a monitor immediately. Park only DeskCast's own monitor.
-    pub fn park_installed_display() -> Result<(), String> {
-        if installed_by_deskcast() {
-            for device in virtual_devices().filter(|device| {
-                device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0
-                    && device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE == 0
-            }) {
-                let mut display = Display { name: text(&device.DeviceName), device: device.DeviceName,
-                    needs_cleanup: true, original_mode: None };
-                display.remove()?;
-            }
+    const DRIVER_START_TIMEOUT: Duration = Duration::from_secs(12);
+    const PARK_STABILITY_TIME: Duration = Duration::from_secs(1);
+
+    fn park_once() -> Result<bool, String> {
+        let mut devices = virtual_devices().peekable();
+        if devices.peek().is_none() {
+            return Err("Windows has not exposed the installed virtual display yet.".into());
         }
-        Ok(())
+        let mut already_inactive = true;
+        for device in devices.filter(|device| device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0) {
+            already_inactive = false;
+            if device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 {
+                return Err("Set a physical monitor as your main display before disconnecting the virtual display.".into());
+            }
+            detach(&device.DeviceName)?;
+        }
+        Ok(already_inactive)
+    }
+
+    /// Wait for Windows to enumerate the driver and let pending topology changes settle.
+    pub fn park_installed_display(wait_for_driver: bool) -> Result<&'static str, String> {
+        if !installed_by_deskcast() {
+            return Ok("No Display Cast-managed virtual display to disconnect.");
+        }
+        let mut session = 0;
+        if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
+            return Err(format!("Could not identify the Windows session: {}", std::io::Error::last_os_error()));
+        }
+        if session == 0 {
+            return Ok("The installer is running as a system service. Display Cast will disconnect the virtual display when it starts in a Windows desktop session.");
+        }
+        let deadline = Instant::now() + DRIVER_START_TIMEOUT;
+        let mut inactive_since = None;
+        loop {
+            match park_once() {
+                Ok(_) if !wait_for_driver => return Ok("Verified the virtual display is disconnected."),
+                Ok(already_inactive) => {
+                    let now = Instant::now();
+                    if !already_inactive {
+                        inactive_since = None;
+                    }
+                    let start = inactive_since.get_or_insert(now);
+                    if now.duration_since(*start) >= PARK_STABILITY_TIME {
+                        return Ok("Verified the virtual display is disconnected.");
+                    }
+                    if now >= deadline {
+                        return Err("Windows did not keep the virtual display disconnected.".into());
+                    }
+                }
+                Err(error) if !wait_for_driver || Instant::now() >= deadline => return Err(error),
+                Err(_) => inactive_since = None,
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
     }
 
     fn read_mode(device: &[u16; 32], index: u32) -> Option<DEVMODEW> {
@@ -102,6 +253,33 @@ pub mod windows {
             ..Default::default()
         };
         (unsafe { EnumDisplaySettingsW(device.as_ptr(), index, &mut mode) } != 0).then_some(mode)
+    }
+
+    fn bounds(mode: &DEVMODEW) -> Rect {
+        let point = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
+        Rect { x: point.x, y: point.y, width: mode.dmPelsWidth as i32, height: mode.dmPelsHeight as i32 }
+    }
+
+    fn monitor_id(device: &DISPLAY_DEVICEW) -> Option<String> {
+        let mut monitor = DISPLAY_DEVICEW {
+            cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        let found = unsafe {
+            EnumDisplayDevicesW(device.DeviceName.as_ptr(), 0, &mut monitor, EDD_GET_DEVICE_INTERFACE_NAME)
+        };
+        let id = text(&monitor.DeviceID);
+        (found != 0 && !id.is_empty()).then(|| id.to_ascii_lowercase())
+    }
+
+    fn physical_monitors() -> Vec<Monitor> {
+        devices()
+            .filter(|device| device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0 && !is_virtual(device))
+            .filter_map(|device| {
+                let mode = read_mode(&device.DeviceName, ENUM_CURRENT_SETTINGS)?;
+                Some((monitor_id(&device), bounds(&mode)))
+            })
+            .collect()
     }
 
     fn apply_mode(device: &[u16; 32], mode: &DEVMODEW) -> Result<(), String> {
@@ -198,7 +376,7 @@ pub mod windows {
     }
 
     impl Display {
-        pub fn create(width: u32, height: u32) -> Result<Self, String> {
+        pub fn create(width: u32, height: u32, placement: Option<&Placement>) -> Result<Self, String> {
             let device = virtual_devices().next().ok_or("The virtual display driver is unavailable.")?;
             if device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 {
                 return Err("Set a physical monitor as your main display first.".into());
@@ -209,23 +387,26 @@ pub mod windows {
             let mut mode = if first.dmDisplayFrequency == 60 { first } else {
                 modes.find(|mode| mode.dmDisplayFrequency == 60).unwrap_or(first)
             };
-            let next_to = devices()
-                .filter(|output| output.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0
-                    && output.DeviceName != device.DeviceName)
-                .filter_map(|output| read_mode(&output.DeviceName, ENUM_CURRENT_SETTINGS))
-                .map(|mode| {
-                    let point = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
-                    (point.x + mode.dmPelsWidth as i32, point.y)
-                })
+            let monitors = physical_monitors();
+            let default_position = monitors.iter()
+                .map(|(_, rect)| (rect.right(), rect.y))
                 .max_by_key(|(right, _)| *right)
                 .ok_or("Windows did not report an active physical display.")?;
-            mode.Anonymous1.Anonymous2.dmPosition = POINTL { x: next_to.0, y: next_to.1 };
             mode.dmFields |= DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
             let original_mode = if installed_by_deskcast() { None } else {
                 read_mode(&device.DeviceName, ENUM_CURRENT_SETTINGS)
             };
             let mut display = Self { name: text(&device.DeviceName), device: device.DeviceName,
                 needs_cleanup: true, original_mode };
+            let saved_position = placement.and_then(|saved| layout::restore(&monitors, saved, (width, height)));
+            if let Some((x, y)) = saved_position.filter(|position| *position != default_position) {
+                mode.Anonymous1.Anonymous2.dmPosition = POINTL { x, y };
+                if apply_mode(&display.device, &mode).is_ok() {
+                    return Ok(display);
+                }
+            }
+            let (x, y) = default_position;
+            mode.Anonymous1.Anonymous2.dmPosition = POINTL { x, y };
             if let Err(error) = apply_mode(&display.device, &mode) {
                 let _ = display.remove();
                 return Err(error);
@@ -235,6 +416,17 @@ pub mod windows {
 
         pub fn active(&self) -> bool {
             is_attached(&self.device)
+        }
+
+        pub fn profile(&self) -> Option<super::Profile> {
+            if !self.active() {
+                return None;
+            }
+            let mode = read_mode(&self.device, ENUM_CURRENT_SETTINGS)?;
+            Some(super::Profile {
+                resolution: (mode.dmPelsWidth, mode.dmPelsHeight),
+                placement: layout::remember(&physical_monitors(), bounds(&mode)),
+            })
         }
 
         pub fn remove(&mut self) -> Result<(), String> {
@@ -261,5 +453,50 @@ pub mod windows {
                 eprintln!("DeskCast: {error}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{layout::*, *};
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
+        Rect { x, y, width, height }
+    }
+
+    #[test]
+    fn placement_follows_its_physical_monitor_and_the_new_virtual_resolution() {
+        let original = [(Some("monitor-a".into()), rect(0, 0, 1920, 1080))];
+        let saved = remember(&original, rect(-1920, 120, 1920, 1080)).unwrap();
+        let docked = [(Some("monitor-a".into()), rect(-1600, 25, 1600, 900))];
+        assert_eq!(restore(&docked, &saved, (1280, 720)), Some((-2880, 145)));
+        let unavailable = [(Some("monitor-b".into()), rect(0, 0, 1920, 1080))];
+        assert_eq!(restore(&unavailable, &saved, (1280, 720)), None);
+    }
+
+    #[test]
+    fn placement_that_would_overlap_a_physical_monitor_is_rejected() {
+        let original = [(Some("laptop".into()), rect(0, 0, 1920, 1080))];
+        let saved = remember(&original, rect(-1920, 0, 1920, 1080)).unwrap();
+        let docked = [original[0].clone(), (Some("docked".into()), rect(-1280, 0, 1280, 720))];
+        assert_eq!(restore(&docked, &saved, (1920, 1080)), None);
+    }
+
+    #[test]
+    fn temporary_placement_keeps_the_saved_layout_until_the_user_moves_it() {
+        let monitors = [(Some("laptop".into()), rect(0, 0, 1920, 1080))];
+        let fallback = remember(&monitors, rect(1920, 0, 1920, 1080));
+        let saved = Profile {
+            resolution: (1920, 1080),
+            placement: Some(Placement { anchor: "dock".into(), edge: Edge::Left, offset: 0 }),
+        };
+        let observed = Profile { resolution: (1280, 720), placement: fallback.clone() };
+        let updated = observed.after_session((1280, 720), fallback.as_ref(), Some(&saved));
+        assert_eq!(updated.placement, saved.placement);
+        assert_eq!(updated.resolution, (1280, 720));
+
+        let moved = remember(&monitors, rect(0, -720, 1280, 720));
+        let observed = Profile { resolution: (1280, 720), placement: moved.clone() };
+        assert_eq!(observed.after_session((1280, 720), fallback.as_ref(), Some(&saved)).placement, moved);
     }
 }

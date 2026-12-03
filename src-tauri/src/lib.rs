@@ -74,9 +74,17 @@ struct AppState {
     /// Mirroring this PC to a TV; set during setup.
     mirror: std::sync::OnceLock<mirror::Mirror>,
     #[cfg(windows)]
-    virtual_display: Mutex<Option<virtual_display::windows::Display>>,
+    virtual_display: Mutex<Option<ActiveExtension>>,
     /// Cast pairings made this run, kept in memory too so they work even if they can't be saved.
     cast_pairings: Mutex<cast_credentials::CastCredentials>,
+}
+
+#[cfg(windows)]
+struct ActiveExtension {
+    display: virtual_display::windows::Display,
+    identifier: Option<String>,
+    starting_placement: Option<virtual_display::Placement>,
+    resolution: (u32, u32),
 }
 
 /// The tray panel's placement and dismissal bookkeeping (see panel.rs for the rules).
@@ -608,10 +616,15 @@ async fn mirror_start(
     name: String,
     display: Option<i32>,
     virtual_resolution: Option<(u32, u32)>,
+    identifier: Option<String>,
 ) -> Result<mirror::MirrorSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(windows)]
-        let mut current = app.state::<AppState>().inner().virtual_display.lock().unwrap();
+        let state = app.state::<AppState>();
+        #[cfg(windows)]
+        let mut current = state.virtual_display.lock().unwrap();
+        #[cfg(not(windows))]
+        let _ = identifier;
         let mirror = the_mirror(&app)?;
         let sender = mirror_sender(&app);
         #[cfg(not(windows))]
@@ -622,21 +635,28 @@ async fn mirror_start(
         let sending = mirror.snapshot().is_sending();
         #[cfg(windows)]
         if !sending {
-            disconnect_virtual_display(&mut current)?;
+            disconnect_virtual_display(&state, &mut current)?;
         }
         #[cfg(windows)]
         let (display, new_display) = if let Some((width, height)) = virtual_resolution {
             if sending {
                 let active = current.as_ref().ok_or("Stop mirroring before using Extend.")?;
-                let index = capture_display(&mirror, &sender, &active.name, None)?;
+                let index = capture_display(&mirror, &sender, &active.display.name, None)?;
                 (Some(index), None)
             } else {
                 if !virtual_display::RESOLUTIONS.contains(&(width, height)) {
                     return Err("Choose a supported virtual display resolution.".into());
                 }
-                let virtual_display = virtual_display::windows::Display::create(width, height)?;
+                let identifier = identifier.filter(|id| !id.is_empty()).map(|id| id.to_ascii_lowercase());
+                let saved_placement = identifier.as_ref().and_then(|id| {
+                    state.prefs.lock().unwrap().extend_profiles.get(id)?.placement.clone()
+                });
+                let virtual_display = virtual_display::windows::Display::create(width, height, saved_placement.as_ref())?;
                 let index = capture_display(&mirror, &sender, &virtual_display.name, Some((width, height)))?;
-                (Some(index), Some(virtual_display))
+                let starting_placement = virtual_display.profile().and_then(|profile| profile.placement);
+                (Some(index), Some(ActiveExtension {
+                    display: virtual_display, identifier, starting_placement, resolution: (width, height),
+                }))
             }
         } else {
             if current.is_some() {
@@ -682,11 +702,13 @@ async fn mirror_stop(app: AppHandle, target: Option<String>) -> Result<mirror::M
 
 fn stop_mirror(app: &AppHandle, target: Option<&str>) -> Result<mirror::MirrorSnapshot, String> {
     #[cfg(windows)]
-    let mut current = app.state::<AppState>().inner().virtual_display.lock().unwrap();
+    let state = app.state::<AppState>();
+    #[cfg(windows)]
+    let mut current = state.virtual_display.lock().unwrap();
     let snapshot = the_mirror(app)?.stop(target)?;
     #[cfg(windows)]
     if !snapshot.is_sending() {
-        disconnect_virtual_display(&mut current)?;
+        disconnect_virtual_display(&state, &mut current)?;
     }
     Ok(snapshot)
 }
@@ -704,7 +726,7 @@ async fn virtual_display_status(app: AppHandle) -> Result<virtual_display::Statu
         tauri::async_runtime::spawn_blocking(move || {
             let state = app.state::<AppState>();
             let current = state.virtual_display.lock().unwrap();
-            let name = current.as_ref().and_then(|display| display.active().then(|| display.name.clone()));
+            let name = current.as_ref().and_then(|active| active.display.active().then(|| active.display.name.clone()));
             virtual_display::Status { available: virtual_display::windows::available(), name, resolutions: virtual_display::RESOLUTIONS.to_vec() }
         }).await.map_err(|e| e.to_string())
     }
@@ -740,9 +762,17 @@ fn capture_display(
 }
 
 #[cfg(windows)]
-fn disconnect_virtual_display(current: &mut Option<virtual_display::windows::Display>) -> Result<(), String> {
-    if let Some(display) = current.as_mut() {
-        display.remove()?;
+fn disconnect_virtual_display(state: &AppState, current: &mut Option<ActiveExtension>) -> Result<(), String> {
+    if let Some(active) = current.as_mut() {
+        let observed = active.identifier.as_ref().and_then(|_| active.display.profile());
+        active.display.remove()?;
+        if let (Some(identifier), Some(observed)) = (&active.identifier, observed) {
+            state.update_prefs(|prefs| {
+                let profile = observed.after_session(active.resolution, active.starting_placement.as_ref(),
+                    prefs.extend_profiles.get(identifier));
+                prefs.extend_profiles.insert(identifier.clone(), profile);
+            });
+        }
     }
     *current = None;
     Ok(())
@@ -940,9 +970,12 @@ fn spawn_foreground_watch(_app: AppHandle) {}
 pub fn run() {
     #[cfg(windows)]
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--park-virtual-display") {
-        if let Err(error) = virtual_display::windows::park_installed_display() {
-            eprintln!("DeskCast: {error}");
-            std::process::exit(1);
+        match virtual_display::windows::park_installed_display(true) {
+            Ok(message) => println!("{message}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
         }
         return;
     }
@@ -965,8 +998,24 @@ pub fn run() {
         .manage(AppState::default())
         .setup(|app| {
             #[cfg(windows)]
-            if let Err(error) = virtual_display::windows::park_installed_display() {
-                eprintln!("DeskCast: {error}");
+            if let Err(error) = virtual_display::windows::park_installed_display(false) {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let state = handle.state::<AppState>();
+                    let current = state.virtual_display.lock().unwrap();
+                    if current.is_none() {
+                        let result = virtual_display::windows::park_installed_display(true);
+                        let message = match &result {
+                            Ok(message) => *message,
+                            Err(error) => error.as_str(),
+                        };
+                        if let Ok(directory) = handle.path().app_log_dir() {
+                            if let Some(log) = rotating_log::shared(&directory.join("virtual-display.log")) {
+                                log.write_line(&format!("Startup: {error} Retry: {message}"));
+                            }
+                        }
+                    }
+                });
             }
             #[cfg(windows)]
             if let Err(error) = migrate_windows_profile(app.handle()) {
@@ -1020,7 +1069,7 @@ pub fn run() {
                                 let state = app.state::<AppState>();
                                 let mut current = state.virtual_display.lock().unwrap();
                                 if current.is_some() && !the_mirror(&app).is_ok_and(|mirror| mirror.snapshot().is_sending()) {
-                                    if let Err(error) = disconnect_virtual_display(&mut current) {
+                                    if let Err(error) = disconnect_virtual_display(&state, &mut current) {
                                         eprintln!("DeskCast: {error}");
                                     }
                                 }
@@ -1101,7 +1150,14 @@ pub fn run() {
                 mirror.shutdown();
             }
             #[cfg(windows)]
-            drop(app.state::<AppState>().virtual_display.lock().unwrap().take());
+            {
+                let state = app.state::<AppState>();
+                let mut current = state.virtual_display.lock().unwrap();
+                if let Err(error) = disconnect_virtual_display(&state, &mut current) {
+                    eprintln!("DeskCast: {error}");
+                    drop(current.take());
+                }
+            }
             app.state::<AppState>().sidecars.shutdown();
         }
     });

@@ -118,7 +118,7 @@ function mirrorHeadHtml() {
 
 /** TVs the Mirror sheet offers: everything in Send to except speakers, joined by address. */
 const mirrorTargets = () => sendRows().filter((d) => !isSpeaker(d) && d.address)
-  .map((d) => ({ ip: d.address, port: d.port ?? null, name: d.name, type: friendlyType(d), icon: deviceIcon(d) }));
+  .map((d) => ({ ip: d.address, identifier: d.identifier, port: d.port ?? null, name: d.name, type: friendlyType(d), icon: deviceIcon(d) }));
 
 function syncBusy() {
   document.querySelectorAll("[data-action]").forEach((el) => {

@@ -19,12 +19,14 @@ window.OapMirror = (() => {
     displays: [],        // this PC's displays; the picker shows with two or more
     display: null,       // the chosen display's index
     virtualDisplay: { available: false, name: null, resolutions: [] },
+    extendProfiles: {},
     mode: "mirror",
     busy: new Set(),     // "start", "stop", "code"
     error: null,         // a failed command, in plain words
     codeKey: null,       // which prompt the code boxes belong to, so a new prompt starts empty
     adding: false,       // while mirroring: the Add a device picker is open
     from: null,          // the address of the device the sheet was opened from
+    fromIdentifier: null,
   };
   let root = null;
   let host = { changed: () => {}, devices: () => [], back: () => {} };
@@ -39,7 +41,7 @@ window.OapMirror = (() => {
       const virtualResolution = state.mode === "extend" ? MirrorAdvanced.resolution() : null;
       for (const d of targets) {
         await invoke("mirror_start", { target: d.ip, port: d.port ?? null, name: d.name,
-          display: state.display, virtualResolution });
+          display: state.display, virtualResolution, identifier: d.identifier ?? null });
       }
     },
     remove: async (target) => { await invoke("mirror_stop", { target: target ?? null }); await loadDisplays(); },
@@ -78,6 +80,16 @@ window.OapMirror = (() => {
   // ---------- the sheet ----------
   /** The TVs the sheet offers: { ip, port, name, type, icon }, from the device list. */
   const offered = () => host.devices();
+  function pickedDevices() {
+    const chosen = offered().filter((d) => state.ticked.includes(d.ip));
+    // A TV that failed and left the device list can still be retried from its row.
+    for (const ip of state.ticked) {
+      if (!chosen.some((d) => d.ip === ip)) chosen.push({
+        ip, name: entryFor(ip)?.device || ip, identifier: ip === state.from ? state.fromIdentifier : null,
+      });
+    }
+    return chosen;
+  }
 
   function model() {
     const devices = offered().map((d) => ({ name: d.name, ip: d.ip }));
@@ -163,6 +175,7 @@ window.OapMirror = (() => {
     state.error = null;
     state.adding = false;
     state.from = device && device.address ? device.address : null;
+    state.fromIdentifier = device?.identifier ?? null;
     if (!sending()) {
       state.mode = "mirror";
       state.ticked = state.from ? [state.from] : [];
@@ -183,6 +196,10 @@ window.OapMirror = (() => {
       state.displays = displays;
       const choice = state.displays.find((d) => d.name === selectedName);
       state.display = (choice || state.displays.find((d) => d.primary) || state.displays[0])?.index ?? null;
+    }
+    if (virtualDisplay?.available) {
+      const prefs = await invoke("get_prefs").catch(() => null);
+      if (prefs) state.extendProfiles = prefs.extend_profiles || {};
     }
     host.changed();
   }
@@ -245,7 +262,9 @@ window.OapMirror = (() => {
         '"><span class="scr">' + (i + 1) + '</span>' + d.width + '×' + d.height + '</button>').join("") +
       "</div>" : "");
     root.querySelector('[data-slot="mirror-advanced"]').hidden = !pickSource;
-    MirrorAdvanced.setExtension(pickSource && state.mode === "extend" ? state.virtualDisplay.resolutions || [] : []);
+    const first = pickSource && state.mode === "extend" ? pickedDevices()[0] : null;
+    const saved = first?.identifier && state.extendProfiles[first.identifier.toLowerCase()];
+    MirrorAdvanced.setExtension(first ? state.virtualDisplay.resolutions || [] : [], first?.ip, saved?.resolution);
     const add = root.querySelector('[data-slot="mirror-add"]');
     add.hidden = m.mode !== "live";
     if (m.mode !== "live") state.adding = false;
@@ -355,12 +374,8 @@ window.OapMirror = (() => {
           state.display = (state.displays.find((display) => display.primary) || state.displays[0])?.index ?? null;
         }
         return host.changed();
-      case "start": {
-        const chosen = offered().filter((d) => state.ticked.includes(d.ip));
-        // A TV that failed and has left the device list can still be retried from its row.
-        for (const ip of state.ticked) if (!chosen.some((d) => d.ip === ip)) chosen.push({ ip, name: (entryFor(ip) || {}).device || ip });
-        return act("start", () => actions.start(chosen));
-      }
+      case "start":
+        return act("start", () => actions.start(pickedDevices()));
       case "add-open":
         state.adding = true;
         state.ticked = [];

@@ -49,6 +49,27 @@ function fakeContainer() {
   return { innerHTML: "", addEventListener() {} };
 }
 
+test("an Extend resolution choice applies to the selected TV for that connection", async () => {
+  const { create } = require("../../ui/mirror-advanced.js");
+  const calls = [];
+  const listeners = {};
+  const container = { innerHTML: "", addEventListener: (name, listener) => { listeners[name] = listener; } };
+  const advanced = create(container, async (cmd) => {
+    calls.push(cmd);
+    return { mirror: { virtual_resolution: "1920x1080" } };
+  });
+  const sizes = [[1280, 720], [1920, 1080], [2560, 1440]];
+  await tick();
+  advanced.setExtension(sizes, "conference", [1280, 720]);
+  assert.deepEqual(advanced.resolution(), [1280, 720]);
+  listeners.change({ target: { dataset: { field: "virtual_resolution" }, value: "2560x1440" } });
+  advanced.setExtension(sizes, "conference", [1280, 720]);
+  assert.deepEqual(advanced.resolution(), [2560, 1440]);
+  advanced.setExtension(sizes, "lobby");
+  assert.deepEqual(advanced.resolution(), [1920, 1080]);
+  assert.deepEqual(calls, ["get_prefs"]);
+});
+
 test("mounting Advanced doesn't start the mirror sender; opening the Mirror sheet asks it once", async () => {
   const { create } = require("../../ui/mirror-advanced.js");
   const calls = [];

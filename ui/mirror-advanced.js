@@ -61,14 +61,14 @@
 
   /** `ready`: the saved options have loaded; until then the rows can't be changed (a change would
    *  save over the options it hasn't seen). */
-  function html(o, caps, open, error, ready, extension) {
+  function html(o, caps, open, error, ready, extension, extendedSize) {
     const off = ready ? "" : " disabled";
     const head = `<button type="button" class="oai-disclose${open ? " is-open" : ""}" aria-expanded="${open}">${CHEV}<span>Advanced</span><span class="oai-spacer"></span>${!open && allAutomatic(o) ? "<em>Automatic</em>" : ""}</button>`;
     if (!open) return head;
     const resolution = { field: "virtual_resolution", label: "Extended display resolution",
       choices: extension.map(([w, h]) => [`${w}x${h}`, `${w} × ${h}`]) };
     return `${head}<div class="oai-group is-flush">
-      ${extension.length ? selectRow(resolution, o.virtual_resolution || "1920x1080", off) : ""}
+      ${extension.length ? selectRow(resolution, extendedSize, off) : ""}
       ${ROWS.map((r) => selectRow(r, o[r.field], off)).join("")}
       <div class="oai-group-row"><label for="adv-video_codec">Video format<small>The only one on Windows today</small></label><span class="oai-sel is-dim"><select id="adv-video_codec" disabled><option>H.264</option></select>${DOWN}</span></div>
       <div class="oai-group-row"><label for="adv-show_cursor">Show the pointer</label><input type="checkbox" class="oai-switch is-small" id="adv-show_cursor" data-switch="show_cursor"${o.show_cursor !== false ? " checked" : ""}${off}></div>
@@ -81,9 +81,14 @@
    *  must stay idle. A failed ask is tried again on the next call. */
   function create(container, invoke) {
     const state = { options: {}, caps: { audio: false }, open: false, error: null, ready: false, extension: [] };
+    let device;
+    let savedSize;
+    let chosenSize;
+    const extendedSize = () => [chosenSize, savedSize, state.options.virtual_resolution]
+      .find((size) => state.extension.some((mode) => mode.join("x") === size)) || "1920x1080";
     let asked = false;
     const render = () => {
-      container.innerHTML = html(state.options, state.caps, state.open, state.error, state.ready, state.extension);
+      container.innerHTML = html(state.options, state.caps, state.open, state.error, state.ready, state.extension, extendedSize());
     };
     render();
     invoke("get_prefs")
@@ -130,6 +135,11 @@
     container.addEventListener("change", (e) => {
       if (!state.ready) return;
       const t = e.target;
+      if (t.dataset.field === "virtual_resolution") {
+        chosenSize = t.value;
+        render();
+        return;
+      }
       if (t.dataset.field) {
         const raw = t.value;
         state.options[t.dataset.field] = raw === "" ? null : isNaN(Number(raw)) ? raw : Number(raw);
@@ -141,12 +151,16 @@
       }
       save();
     });
-    function setExtension(resolutions) {
-      if (JSON.stringify(state.extension) === JSON.stringify(resolutions)) return;
+    function setExtension(resolutions, target, saved) {
+      const nextSize = saved?.join("x");
+      if (device === target && savedSize === nextSize && JSON.stringify(state.extension) === JSON.stringify(resolutions)) return;
+      if (device !== target) chosenSize = undefined;
+      device = target;
+      savedSize = nextSize;
       state.extension = resolutions;
       render();
     }
-    const resolution = () => (state.options.virtual_resolution || "1920x1080").split("x").map(Number);
+    const resolution = () => extendedSize().split("x").map(Number);
     return { loadCapabilities, sendsSound, setExtension, resolution };
   }
 
@@ -160,7 +174,7 @@
   const loadCapabilities = () => current && current.loadCapabilities();
   const sendsSound = () => !!current && current.sendsSound();
 
-  const setExtension = (resolutions) => current?.setExtension(resolutions);
+  const setExtension = (resolutions, target, saved) => current?.setExtension(resolutions, target, saved);
   const resolution = () => current?.resolution() || [1920, 1080];
   window.MirrorAdvanced = { mount, loadCapabilities, sendsSound, setExtension, resolution };
 })();

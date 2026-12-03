@@ -171,7 +171,7 @@ async fn dispatch(app: AppHandle, request: &Request) -> Result<Value, String> {
         "mirror_capabilities" => value(super::mirror_capabilities(app).await?),
         "virtual_display_status" => value(super::virtual_display_status(app).await?),
         "mirror_start" => value(super::mirror_start(app, args.arg("target")?, args.arg("port")?,
-            args.arg("name")?, args.arg("display")?, args.arg("virtual_resolution")?).await?),
+            args.arg("name")?, args.arg("display")?, args.arg("virtual_resolution")?, args.arg("identifier")?).await?),
         "mirror_stop" => value(super::mirror_stop(app, args.arg("target")?).await?),
         "mirror_code" => value(super::mirror_code(app, args.arg("target")?, args.arg("code")?).await?),
         "panel_hidden" => {

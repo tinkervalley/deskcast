@@ -1,12 +1,13 @@
 //! User preferences, saved as JSON in the app's config folder.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize};
 
 use crate::added::AddedDevice;
 use crate::engine::ReceiverSettings;
 use crate::mirror_options::MirrorOptions;
+use crate::virtual_display;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -20,6 +21,9 @@ pub struct AppPrefs {
     pub receiving: Option<bool>,
     /// Mirror options under Advanced in the Mirror sheet: the defaults for every mirror.
     pub mirror: MirrorOptions,
+    /// Extended display settings for each AirPlay device identifier.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub extend_profiles: BTreeMap<String, virtual_display::Profile>,
     /// Devices added by IP address or hostname, shown in Send to next to discovered ones.
     pub added_devices: Vec<AddedDevice>,
     /// If non-empty, show only devices matching these names, identifiers, or addresses.
@@ -104,6 +108,10 @@ mod tests {
             start_at_login_offered: true,
             receiving: Some(false),
             mirror: MirrorOptions { fps: Some(30), ..MirrorOptions::default() },
+            extend_profiles: BTreeMap::from([
+                ("room-tv-id".into(), virtual_display::Profile { resolution: (1920, 1080), placement: None }),
+                ("lobby-tv-id".into(), virtual_display::Profile { resolution: (1280, 720), placement: None }),
+            ]),
             added_devices: Vec::new(),
             visible_devices: vec!["Conference Room".into()],
             hidden_devices: vec!["room-tv-id".into()],

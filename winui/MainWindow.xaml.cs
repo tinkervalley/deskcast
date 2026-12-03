@@ -283,10 +283,13 @@ public sealed partial class MainWindow : Window
 
     private async Task LoadSharingOptions()
     {
+        var deviceId = selected?.Id;
         var physical = backend.Call("mirror_displays");
         var virtualStatus = backend.Call("virtual_display_status");
         var capabilities = backend.Call("mirror_capabilities");
-        await Task.WhenAll(physical, virtualStatus, capabilities);
+        var preferences = backend.Call("get_prefs");
+        await Task.WhenAll(physical, virtualStatus, capabilities, preferences);
+        if (selected?.Id != deviceId) return;
         displayDriver = virtualStatus.Result;
         var displayChoices = physical.Result.Items()
             .Where(item => item.Text("name") != displayDriver.Text("name"))
@@ -298,18 +301,24 @@ public sealed partial class MainWindow : Window
         ExtendOption.IsEnabled = displayDriver.Flag("available");
         DriverHelp.Visibility = ExtendOption.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
         if (!ExtendOption.IsEnabled && ShareMode.SelectedIndex == 1) ShareMode.SelectedIndex = 0;
-        BuildAdvanced(capabilities.Result.Flag("audio"));
+        BuildAdvanced(preferences.Result, deviceId, capabilities.Result.Flag("audio"));
         RenderStatus();
     }
 
-    private void BuildAdvanced(bool sound)
+    private void BuildAdvanced(JsonElement preferences, string? deviceId, bool sound)
     {
-        var saved = prefs.Property("mirror");
+        var saved = preferences.Property("mirror");
         var sizes = displayDriver.Property("resolutions").Items()
             .Select(item => item.Items().Select(part => part.GetInt32()).ToArray())
             .Select(size => new Choice($"{size[0]} × {size[1]}", $"{size[0]}x{size[1]}")).ToArray();
+        JsonElement[] savedResolution = deviceId is null ? [] : preferences.Property("extend_profiles")
+            .Property(deviceId.ToLowerInvariant()).Property("resolution").Items().ToArray();
+        var preferredSize = savedResolution.Length == 2
+            ? $"{savedResolution[0].GetInt32()}x{savedResolution[1].GetInt32()}"
+            : saved.Text("virtual_resolution");
         Options.Children.Clear();
-        resolution = AddOptions("Extended display resolution", saved.Text("virtual_resolution") ?? "1920x1080", sizes);
+        resolution = AddOptions("Extended display resolution",
+            sizes.Any(size => Equals(size.Value, preferredSize)) ? preferredSize : "1920x1080", sizes);
         frameRate = AddOptions("Frame rate", saved.Number("fps"), new("Automatic", null), new("30 fps", 30), new("60 fps", 60));
         bitrate = AddOptions("Quality", saved.Number("bitrate_kbps"), new("Automatic", null), new("3 Mbps", 3000), new("8 Mbps", 8000), new("12 Mbps", 12000));
         latency = AddOptions("Delay", saved.Number("latency_ms"), new("Automatic", null), new("0.1 s", 100), new("0.25 s", 250), new("0.5 s", 500));
@@ -353,7 +362,11 @@ public sealed partial class MainWindow : Window
         PauseMedia.Visibility = isPlaying && selected?.IsSpeaker != true ? Visibility.Visible : Visibility.Collapsed;
         PauseMedia.Content = isPlaying && mediaStatus[selected!.Id] ? "Resume" : "Pause";
         Displays.Visibility = !extend && Displays.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        if (resolution is not null) resolution.Visibility = extend ? Visibility.Visible : Visibility.Collapsed;
+        if (resolution is not null)
+        {
+            resolution.Visibility = extend ? Visibility.Visible : Visibility.Collapsed;
+            resolution.IsEnabled = activeExtend != true;
+        }
         if (target.Text("message") is { Length: > 0 } message && target.Text("phase") == "error") ShowError(message);
     }
 
@@ -372,7 +385,7 @@ public sealed partial class MainWindow : Window
             {
                 fps = Chosen(frameRate), bitrate_kbps = Chosen(bitrate), latency_ms = Chosen(latency),
                 hwaccel = Chosen(encoder), video_codec = oldOptions.Text("video_codec"),
-                virtual_resolution = size, show_cursor = pointer?.IsChecked,
+                virtual_resolution = oldOptions.Text("virtual_resolution"), show_cursor = pointer?.IsChecked,
                 audio = audio?.IsChecked,
             };
             prefs = await backend.Call("set_mirror_options", new { options });
@@ -380,6 +393,7 @@ public sealed partial class MainWindow : Window
             var snapshot = await backend.Call("mirror_start", new
             {
                 target = device.Address, port = device.Port, name = device.Name, display = Chosen(Displays),
+                identifier = device.Id,
                 virtual_resolution = extend ? size.Split('x').Select(int.Parse).ToArray() : null,
             });
             if (mirrorRevision == revision) targets = snapshot.Property("targets");

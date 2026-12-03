@@ -14,9 +14,13 @@ The Windows installer bundles the code-signed x64 [Virtual Display Driver](https
 
 For unattended installs with `/S`, approve the driver signing certificate in the computer's **Trusted Publishers** store through Group Policy before running setup.
 
+Windows may briefly show the virtual monitor while the driver starts. Setup waits for Windows to expose the monitor, then disconnects it from the desktop. If setup runs as SYSTEM through Group Policy, Display Cast disconnects the monitor when it starts in a Windows desktop session. Setup records the result in `virtual-display-install.log` in the installation folder.
+
 **Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. Display Cast disconnects its bundled virtual display when the last Extend stream stops. The driver stays installed.
 
-Virtual display support needs a Windows and Apple TV pilot before workstation deployment. Check that Windows uses the new display as an extension, the TV shows that display only, a custom resolution such as 1600 × 900 works, and the display disappears after removal or exit.
+To remember where the extended desktop goes, move the virtual display in **Windows Settings → System → Display** while sharing, apply the arrangement, and stop sharing. Display Cast saves the placement and resolution for that TV in your Windows profile. If the physical monitor you arranged it beside is unavailable, the virtual display starts to the right of your current screens. TVs connected to the same Extend session share one virtual display, with the layout saved for the TV that started the session.
+
+Virtual display support needs a Windows and Apple TV pilot before workstation deployment. Check that Windows uses the new display as an extension, the TV shows that display only, a different resolution such as 2560 × 1440 works, and the display disappears after removal or exit.
 
 ## Show only selected devices
 

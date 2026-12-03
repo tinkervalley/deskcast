@@ -3,17 +3,13 @@
 package airplay
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log"
 	"os/exec"
 	"strconv"
 	"strings"
-	"time"
 )
-
-const windowsFFmpegProbeTimeout = 5 * time.Second
 
 func prepareWindowsCapture(ctx context.Context, cfg CaptureConfig) (*CapturePreparation, error) {
 	codec := normalizeVideoCodec(cfg.VideoCodec)
@@ -32,24 +28,11 @@ func prepareWindowsCapture(ctx context.Context, cfg CaptureConfig) (*CapturePrep
 		return nil, fmt.Errorf("Windows FFmpeg capture supports -hwaccel auto, none, or nvenc (got %q)", cfg.HWAccel)
 	}
 
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
+	// The installer checks for ddagrab when it packages FFmpeg. Starting a
+	// second FFmpeg process here only to read its help can time out on a cold
+	// launch before the real capture process has a chance to run.
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		return nil, fmt.Errorf("FFmpeg is required for Windows capture and was not found on PATH: %w", err)
-	}
-	probeCtx, cancel := context.WithTimeout(normalizeContext(ctx), windowsFFmpegProbeTimeout)
-	defer cancel()
-	probe := exec.CommandContext(probeCtx, ffmpeg, "-hide_banner", "-h", "filter=ddagrab")
-	var output bytes.Buffer
-	probe.Stdout = &output
-	probe.Stderr = &output
-	if err := probe.Run(); err != nil {
-		if probeCtx.Err() != nil {
-			return nil, fmt.Errorf("probe FFmpeg Desktop Duplication support: %w", probeCtx.Err())
-		}
-		return nil, fmt.Errorf("FFmpeg does not expose the ddagrab Desktop Duplication filter: %w; output: %s", err, strings.TrimSpace(output.String()))
-	}
-	if !strings.Contains(output.String(), "Grab Windows Desktop images using Desktop Duplication API") {
-		return nil, fmt.Errorf("FFmpeg ddagrab filter is unavailable; install a Windows build with Desktop Duplication support")
 	}
 
 	displays, err := ListDisplays()
@@ -182,7 +165,7 @@ func startPreparedWindowsCapture(startupCtx, lifetimeCtx context.Context, cfg Ca
 		cancel()
 		return nil, fmt.Errorf("find FFmpeg: %w", err)
 	}
-	log.Printf("[CAPTURE] using FFmpeg Desktop Duplication display %d with H.264", cfg.DisplayIndex)
+	log.Printf("[CAPTURE] using FFmpeg %q for Desktop Duplication display %d with H.264", ffmpeg, cfg.DisplayIndex)
 	dbg("[CAPTURE] ffmpeg %s", strings.Join(args, " "))
 	cmd := exec.CommandContext(captureCtx, ffmpeg, args...)
 
@@ -219,13 +202,9 @@ func startPreparedWindowsCapture(startupCtx, lifetimeCtx context.Context, cfg Ca
 		close(capture.waitCh)
 	}()
 
-	fps := cfg.FPS
-	if fps <= 0 {
-		fps = 30
-	}
-	probeCtx, cancelProbe := context.WithTimeout(startupCtx, captureStartupProbeTimeout(fps))
-	err = probeVideoCaptureStartup(probeCtx, capture, VideoCodecH264, false)
-	cancelProbe()
+	// Allow the real process to use the remaining startup budget, including
+	// DLL loading and any first-run endpoint security scan.
+	err = probeVideoCaptureStartup(startupCtx, capture, VideoCodecH264, false)
 	if err != nil {
 		capture.Stop()
 		result := fmt.Errorf("Desktop Duplication capture for display %d failed startup validation: %w", cfg.DisplayIndex, err)
