@@ -334,8 +334,7 @@ jobs:
           }
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File | Select-Object -First 1
           $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
-          $installRoot = Join-Path $env:LOCALAPPDATA 'Display Cast'
-          $displayLog = Get-Content (Join-Path $installRoot 'virtual-display-install.log') -Raw -ErrorAction SilentlyContinue
+          $displayLog = Get-Content "$env:ProgramFiles/Display Cast/virtual-display-install.log" -Raw -ErrorAction SilentlyContinue
           Write-Output $displayLog
           if ($setup.ExitCode -notin 0, 3010) {
             Get-Content "$env:WINDIR/INF/setupapi.dev.log" -Tail 120
@@ -347,7 +346,6 @@ jobs:
           }
 
           $uninstallRoots = @(
-            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
             'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
             'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
           )
@@ -356,13 +354,13 @@ jobs:
           if (-not $entry) {
             throw 'Windows Installed apps does not report Display Cast Inc. as the publisher.'
           }
-          $ffmpeg = Join-Path $installRoot 'engine/bin/ffmpeg.exe'
+          $ffmpeg = Join-Path $env:ProgramFiles 'Display Cast/engine/bin/ffmpeg.exe'
           $filterHelp = & $ffmpeg -hide_banner -h filter=ddagrab 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0 -or $filterHelp -notmatch '\boutput_idx\b') {
             throw "The installed FFmpeg could not load the Desktop Duplication filter. $filterHelp"
           }
 
-          $panel = Join-Path $installRoot 'winui/DeskCast.Panel.exe'
+          $panel = Join-Path $env:ProgramFiles 'Display Cast/winui/DeskCast.Panel.exe'
           if (-not (Test-Path -LiteralPath $panel -PathType Leaf)) {
             throw 'The installer did not deploy the WinUI panel.'
           }
@@ -429,7 +427,7 @@ jobs:
             }
           }
           '@
-          $app = Start-Process -FilePath (Join-Path $env:LOCALAPPDATA 'Display Cast/deskcast.exe') -PassThru
+          $app = Start-Process -FilePath "$env:ProgramFiles/Display Cast/deskcast.exe" -PassThru
           try {
             $panel = $null
             for ($attempt = 0; $attempt -lt 30; $attempt++) {

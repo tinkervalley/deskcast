@@ -1,8 +1,7 @@
 //! Installs a newer Display Cast build from GitHub releases.
 //!
-//! The app installs for the current user, so replacing it does not need an
-//! administrator. The virtual display driver is left alone when it is already
-//! installed.
+//! The downloaded setup is the normal per-machine installer, so Windows asks
+//! for administrator approval before it replaces the installed copy.
 
 use serde_json::Value;
 
@@ -145,15 +144,14 @@ fn file_sha256(path: &std::path::Path) -> Result<String, String> {
 #[cfg(windows)]
 fn stage_install(installer: &std::path::Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
-    let app = std::env::current_exe().map_err(|error| format!("Could not find Display Cast ({error})."))?;
     let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let powershell = std::path::PathBuf::from(system_root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    // Leave the job that stops child programs when Display Cast exits, then replace this copy.
-    let command = "$ErrorActionPreference='Stop'; Wait-Process -Id $env:DISPLAY_CAST_PID -Timeout 90 -ErrorAction SilentlyContinue; $setup=Start-Process -FilePath $env:DISPLAY_CAST_INSTALLER -ArgumentList '/S' -Wait -PassThru; if ($setup.ExitCode -ne 0 -and $setup.ExitCode -ne 3010) { exit $setup.ExitCode }; Start-Process -FilePath $env:DISPLAY_CAST_APP";
+    // Leave the job that stops child programs when Display Cast exits. Exit first
+    // so setup can replace this copy. The installer requests administrator approval.
+    let command = "Wait-Process -Id $env:DISPLAY_CAST_PID -Timeout 90 -ErrorAction SilentlyContinue; Start-Process -FilePath $env:DISPLAY_CAST_INSTALLER";
     std::process::Command::new(powershell)
         .env("DISPLAY_CAST_PID", std::process::id().to_string())
         .env("DISPLAY_CAST_INSTALLER", installer)
-        .env("DISPLAY_CAST_APP", app)
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command])
         .creation_flags(0x0800_0000 | 0x0000_0008 | 0x0100_0000)
         .spawn()

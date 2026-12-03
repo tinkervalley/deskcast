@@ -8,7 +8,7 @@ Display Cast sends a Windows screen or media to AirPlay devices from the system 
 2. Click a device. **Mirror** and **Extend** appear under that device. **Mirror** shares an existing display. **Extend** creates a second desktop for the TV.
 3. Choose **...** beside a device for resolution, quality, sound, and media playback. Pairing prompts appear when the target requires a code.
 
-Display Cast installs for the current user and checks [GitHub releases](https://github.com/tinkervalley/display-cast/releases) for a newer version. Installing an update does not ask for administrator approval. The first install still asks once, and only then, if the virtual display driver is not already on the computer.
+Display Cast checks [GitHub releases](https://github.com/tinkervalley/display-cast/releases) for a newer version. When one is available, it downloads the installer and opens it. Windows asks for administrator approval before the update is installed.
 
 ## Add a virtual display
 
@@ -53,7 +53,7 @@ Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, .NET 10, and MSYS2 
 1. Run `npm ci` from the repository root. Create `sender/.venv` with Python, install `sender/requirements-bootstrap.txt`, `sender/requirements.txt`, and `sender/requirements-build.txt` into it, then run `npm run build-sender`.
 2. Create `engine/runtime/bin` and build the mirror sender with `go build -trimpath -o engine/runtime/bin/open-airplay-sender.exe ./cmd/open-airplay`.
 3. From MSYS2 UCRT64, run `bash engine/stage-mirror-sender.sh` to stage FFmpeg and its dependencies.
-4. In PowerShell, run `./engine/stage-virtual-display.ps1` to stage the signed driver, then run `npm run build`. This publishes the native WinUI 3 panel and its Windows App SDK runtime into the bundle. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis` and installs for the current user.
+4. In PowerShell, run `./engine/stage-virtual-display.ps1` to stage the signed driver, then run `npm run build`. This publishes the native WinUI 3 panel and its Windows App SDK runtime into the bundle. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis`.
 
 ## Credits and license
 
