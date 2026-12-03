@@ -61,7 +61,7 @@ Var OapUpgrade
   nsExec::Exec 'netsh advfirewall firewall add rule name="${OAP_FW_SENDER_RULE}" dir=in action=allow program="$INSTDIR\engine\bin\open-airplay-sender.exe" enable=yes profile=any'
   Pop $0
   DetailPrint "Firewall rule for the mirror sender: netsh exit code $0"
-  ${If} ${FileExists} "$INSTDIR\engine\virtual-display\MttVDD.inf"
+  ${If} ${FileExists} "$INSTDIR\engine\virtual-display\x64\MttVDD.inf"
     StrCpy $3 ""
     IfSilent 0 +2
       StrCpy $3 "-SilentInstall"

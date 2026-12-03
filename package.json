@@ -1,7 +1,7 @@
 {
   "name": "open-airplay",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "license": "GPL-3.0-only",
   "scripts": {
     "sync-tokens": "node -e \"const fs=require('fs');for(const f of ['tokens.css','components.css'])fs.copyFileSync('design/'+f,'ui/'+f)\"",

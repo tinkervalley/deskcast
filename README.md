@@ -12,7 +12,7 @@ Display Cast checks [GitHub releases](https://github.com/tinkervalley/display-ca
 
 ## Add a virtual display
 
-The Windows installer bundles the code-signed x64 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23). Run the installer normally and select **Install** if Windows asks to approve the driver from **SignPath Foundation**. If Windows requests a restart, finish the restart before using Extend.
+The Windows installer bundles the code-signed x64 and ARM64 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/25.7.23) packages. Setup installs the package that matches the PC. Run the installer normally and select **Install** if Windows asks to approve the driver from **SignPath Foundation**. If Windows requests a restart, finish the restart before using Extend. On a Snapdragon PC, Windows may still refuse the ARM64 driver while Memory Integrity is on.
 
 For unattended installs with `/S`, approve the driver signing certificate in the computer's **Trusted Publishers** store through Group Policy before running setup.
 

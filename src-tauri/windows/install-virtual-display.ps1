@@ -17,6 +17,29 @@ $inboxModules = "$PSHOME\Modules"
 $env:PSModulePath = $inboxModules
 Import-Module -Name "$inboxModules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop
 
+# An x64 installer process on an ARM PC still reports AMD64. Ask Windows for the native machine.
+if ((Test-Path -LiteralPath (Join-Path $PackageDirectory 'x64\MttVDD.inf')) -and (Test-Path -LiteralPath (Join-Path $PackageDirectory 'arm64\MttVDD.inf'))) {
+    if (-not ('DeskCast.NativeMachine' -as [type])) {
+        Add-Type -Namespace DeskCast -Name NativeMachine -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool IsWow64Process2(System.IntPtr process, out ushort processMachine, out ushort nativeMachine);
+'@
+    }
+    $processMachine = [uint16]0
+    $nativeMachine = [uint16]0
+    $reported = [DeskCast.NativeMachine]::IsWow64Process2([Diagnostics.Process]::GetCurrentProcess().Handle, [ref]$processMachine, [ref]$nativeMachine)
+    if (-not $reported) {
+        throw 'Windows could not report the processor architecture.'
+    }
+    $driverArchitecture = switch ($nativeMachine) {
+        0xAA64 { 'arm64' }
+        0x8664 { 'x64' }
+        default { throw "Display Cast does not include a virtual display driver for this processor (machine type $nativeMachine)." }
+    }
+    $PackageDirectory = Join-Path $PackageDirectory $driverArchitecture
+    Write-Output "Using the $driverArchitecture virtual display driver."
+}
+
 $hardwareId = 'Root\MttVDD'
 $inf = Join-Path $PackageDirectory 'MttVDD.inf'
 $catalog = Get-AuthenticodeSignature -FilePath (Join-Path $PackageDirectory 'mttvdd.cat')

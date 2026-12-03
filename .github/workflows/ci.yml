@@ -319,11 +319,15 @@ jobs:
         shell: pwsh
         run: |
           # Model a workstation whose administrator has approved the driver's publisher.
-          $signature = Get-AuthenticodeSignature 'engine/runtime/virtual-display/mttvdd.cat'
-          $signer = $signature.SignerCertificate
           $expectedSigner = '69DFD3E1CBD49F039463EDFE4C0D876C1DC7FDCD3AEF08700A41355DC6C15FDB'
-          if ($signature.Status -ne 'Valid' -or $signer.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256) -ne $expectedSigner) {
-            throw 'Unexpected virtual display driver signer.'
+          $signer = $null
+          foreach ($driverArchitecture in 'x64', 'arm64') {
+            $signature = Get-AuthenticodeSignature "engine/runtime/virtual-display/$driverArchitecture/mttvdd.cat"
+            $catalogSigner = $signature.SignerCertificate
+            if ($signature.Status -ne 'Valid' -or $catalogSigner.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256) -ne $expectedSigner) {
+              throw "Unexpected $driverArchitecture virtual display driver signer."
+            }
+            $signer = $catalogSigner
           }
           $publisherStore = [System.Security.Cryptography.X509Certificates.X509Store]::new('TrustedPublisher', 'LocalMachine')
           $publisherStore.Open('ReadWrite')
@@ -386,7 +390,7 @@ jobs:
           # Compare the INF bound to the device with the INF from the verified driver package.
           $inf = (Get-PnpDeviceProperty -InstanceId $device.PNPDeviceID -KeyName 'DEVPKEY_Device_DriverInfPath').Data
           $boundHash = (Get-FileHash -LiteralPath (Join-Path "$env:WINDIR/INF" $inf)).Hash
-          $stagedHash = (Get-FileHash -LiteralPath 'engine/runtime/virtual-display/MttVDD.inf').Hash
+          $stagedHash = (Get-FileHash -LiteralPath 'engine/runtime/virtual-display/x64/MttVDD.inf').Hash
           if ($boundHash -ne $stagedHash) {
             throw "The MttVDD device uses an unexpected INF ($inf)."
           }
