@@ -586,8 +586,16 @@ pub mod windows {
         })?;
         write!(file, "{request}").map_err(|error| format!("Could not request a virtual display change ({error})."))?;
         let _ = file.sync_all();
-        let output = std::process::Command::new("schtasks")
-            .args(["/Run", "/TN", TASK_NAME])
+        // schtasks.exe refuses this for a standard account. Task Scheduler's Run
+        // method honors the read-and-execute permission granted at installation.
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let powershell = std::path::PathBuf::from(system_root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let command = format!(
+            "$ErrorActionPreference='Stop'; $svc=New-Object -ComObject Schedule.Service; $svc.Connect(); $null=$svc.GetFolder('\\').GetTask('{TASK_NAME}').Run($null)"
+        );
+        let output = std::process::Command::new(powershell)
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"])
+            .arg(&command)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|error| format!("Could not start the virtual display helper ({error})."))?;
@@ -596,7 +604,7 @@ pub mod windows {
         }
         let detail = String::from_utf8_lossy(&output.stderr);
         let detail = detail.trim();
-        Err(format!("Could not start the virtual display helper. {detail} Reinstall Display Cast if this continues."))
+        Err(format!("Could not start the virtual display helper. {detail} Reinstall Display Cast so this account can start it."))
     }
 
     fn apply_request(nodes: &[u32], request: &str) -> Result<(), String> {

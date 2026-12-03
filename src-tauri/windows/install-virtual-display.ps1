@@ -46,8 +46,18 @@ function Register-DisplayCastHelper {
 
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$helper`""
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances Queue -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -AllowDemandStart -MultipleInstances Queue -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
     Register-ScheduledTask -TaskName 'Display Cast Virtual Display' -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+
+    # schtasks /Run is limited to administrators. Authenticated users need read
+    # and execute on the task so the tray app can start it through Task Scheduler.
+    $scheduler = New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    $task = $scheduler.GetFolder('\').GetTask('Display Cast Virtual Display')
+    $descriptor = $task.GetSecurityDescriptor(0xF)
+    if ($descriptor -notmatch 'A;;GRGX;;;AU' -and $descriptor -notmatch 'A;;0x1200a9;;;AU') {
+        $task.SetSecurityDescriptor($descriptor + '(A;;GRGX;;;AU)', 0)
+    }
     Write-Output 'Registered the Display Cast virtual display helper.'
 }
 

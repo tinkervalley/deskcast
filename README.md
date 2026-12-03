@@ -16,7 +16,7 @@ For unattended installs with `/S`, approve the driver signing certificate in the
 
 Windows may briefly show the virtual monitor while the driver starts. Setup then disables that adapter, so Windows Display Settings does not keep an extra monitor while you are not using Extend. If setup runs as SYSTEM through Group Policy, Display Cast hides the monitor when it starts in a Windows desktop session. The tray app checks again while idle, including after Windows wakes. The adapter stays listed in Device Manager. Setup records its result in `virtual-display-install.log` in the installation folder. The app records cleanup errors in `%LOCALAPPDATA%\deskcast\logs\virtual-display.log`.
 
-The installer registers a per-machine task named **Display Cast Virtual Display**. The tray app uses it to turn the adapter on for Extend and off again afterward without an administrator prompt. The task only enables, disables, or restarts Display Cast's own virtual display adapter.
+The installer registers a per-machine task named **Display Cast Virtual Display**. The tray app uses it to turn the adapter on for Extend and off again afterward. Any signed-in account can start that task, including an account without administrator rights. The task only enables, disables, or restarts Display Cast's own virtual display adapter.
 
 **Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. Display Cast removes its bundled virtual monitor from Windows display settings when the last Extend stream stops. The driver stays installed.
 

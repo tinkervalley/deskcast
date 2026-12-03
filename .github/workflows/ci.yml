@@ -377,6 +377,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw 'The installer did not register the virtual display helper task.'
           }
+          $scheduler = New-Object -ComObject Schedule.Service
+          $scheduler.Connect()
+          $descriptor = $scheduler.GetFolder('\').GetTask('Display Cast Virtual Display').GetSecurityDescriptor(0xF)
+          if ($descriptor -notmatch 'A;;GRGX;;;AU' -and $descriptor -notmatch 'A;;0x1200a9;;;AU') {
+            throw "A limited account cannot start the virtual display helper. $descriptor"
+          }
           # Compare the INF bound to the device with the INF from the verified driver package.
           $inf = (Get-PnpDeviceProperty -InstanceId $device.PNPDeviceID -KeyName 'DEVPKEY_Device_DriverInfPath').Data
           $boundHash = (Get-FileHash -LiteralPath (Join-Path "$env:WINDIR/INF" $inf)).Hash
