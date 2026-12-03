@@ -14,7 +14,7 @@ The Windows installer bundles the code-signed x64 [Virtual Display Driver](https
 
 For unattended installs with `/S`, approve the driver signing certificate in the computer's **Trusted Publishers** store through Group Policy before running setup.
 
-Windows may briefly show the virtual monitor while the driver starts. Setup waits for Windows to expose the monitor, then disconnects it from the desktop. If setup runs as SYSTEM through Group Policy, Display Cast disconnects the monitor when it starts in a Windows desktop session. Setup records the result in `virtual-display-install.log` in the installation folder.
+Windows may briefly show the virtual monitor while the driver starts. Setup waits for Windows to expose the monitor, then disconnects it from the desktop. If setup runs as SYSTEM through Group Policy, Display Cast disconnects the monitor when it starts in a Windows desktop session. The tray app checks for the monitor again while idle, including after Windows wakes. The driver stays visible in Device Manager. Setup records its result in `virtual-display-install.log` in the installation folder. The app records cleanup errors in `%LOCALAPPDATA%\deskcast\logs\virtual-display.log`.
 
 **Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. Display Cast disconnects its bundled virtual display when the last Extend stream stops. The driver stays installed.
 

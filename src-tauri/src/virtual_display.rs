@@ -160,6 +160,7 @@ pub mod windows {
         pub name: String,
         device: [u16; 32],
         needs_cleanup: bool,
+        managed: bool,
         original_mode: Option<DEVMODEW>,
     }
 
@@ -207,20 +208,13 @@ pub mod windows {
     const DRIVER_START_TIMEOUT: Duration = Duration::from_secs(12);
     const PARK_STABILITY_TIME: Duration = Duration::from_secs(1);
 
-    fn park_once() -> Result<bool, String> {
-        let mut devices = virtual_devices().peekable();
-        if devices.peek().is_none() {
-            return Err("Windows has not exposed the installed virtual display yet.".into());
+    /// Report whether an idle desktop actually needed a change. Leave display
+    /// drivers configured by other applications alone.
+    pub fn park_idle_display() -> Result<bool, String> {
+        if !installed_by_deskcast() {
+            return Ok(false);
         }
-        let mut already_inactive = true;
-        for device in devices.filter(|device| device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0) {
-            already_inactive = false;
-            if device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 {
-                return Err("Set a physical monitor as your main display before disconnecting the virtual display.".into());
-            }
-            detach(&device.DeviceName)?;
-        }
-        Ok(already_inactive)
+        park_once(false)
     }
 
     /// Wait for Windows to enumerate the driver and let pending topology changes settle.
@@ -238,11 +232,11 @@ pub mod windows {
         let deadline = Instant::now() + DRIVER_START_TIMEOUT;
         let mut inactive_since = None;
         loop {
-            match park_once() {
+            match park_once(wait_for_driver) {
                 Ok(_) if !wait_for_driver => return Ok("Verified the virtual display is disconnected."),
-                Ok(already_inactive) => {
+                Ok(disconnected) => {
                     let now = Instant::now();
-                    if !already_inactive {
+                    if disconnected {
                         inactive_since = None;
                     }
                     let start = inactive_since.get_or_insert(now);
@@ -445,6 +439,70 @@ pub mod windows {
             && output.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0)
     }
 
+    const ACTIVE_PATH_FLAGS: u32 = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE;
+
+    fn desktop_without_virtual_paths(
+        paths: &[DISPLAYCONFIG_PATH_INFO],
+        devices: &[DISPLAY_DEVICEW],
+    ) -> Vec<DISPLAYCONFIG_PATH_INFO> {
+        let mut adapters = HashMap::new();
+        let monitors: Vec<_> = devices.iter().filter_map(monitor_id).collect();
+        paths.iter().copied().filter(|path| {
+            let id = path.targetInfo.adapterId;
+            let virtual_adapter = *adapters.entry((id.HighPart, id.LowPart))
+                .or_insert_with(|| is_virtual_adapter(id));
+            if virtual_adapter {
+                return false;
+            }
+            // A clone group shares a source name. In that case only a positive
+            // virtual adapter match above is enough to remove a path.
+            let unique_source = paths.iter().filter(|other| same_source(path, other)).count() == 1;
+            !unique_source
+                || (!target_monitor_id(path).is_some_and(|id| monitors.contains(&id))
+                    && !source_name(path).is_ok_and(|name| devices.iter().any(|device| device.DeviceName == name)))
+        }).collect()
+    }
+
+    fn park_once(wait_for_driver: bool) -> Result<bool, String> {
+        let devices: Vec<_> = virtual_devices().collect();
+        let (paths, modes) = display_config(ACTIVE_PATH_FLAGS)?;
+        let retained = desktop_without_virtual_paths(&paths, &devices);
+        let mut attached = devices.iter().filter(|device| device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0);
+        if retained.len() == paths.len() && attached.clone().next().is_none() {
+            if wait_for_driver && devices.is_empty() {
+                return Err("Windows has not exposed the installed virtual display yet.".into());
+            }
+            return Ok(false);
+        }
+        if retained.is_empty() || attached.clone().any(|device| device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0) {
+            return Err("Set a physical monitor as your main display before disconnecting the virtual display.".into());
+        }
+
+        // Prefer changing the active paths. The legacy detach writes a zero
+        // display mode to the registry, which some drivers cannot reactivate.
+        let path_error = if retained.len() < paths.len() {
+            set_display_config(&retained, &modes, SDC_SAVE_TO_DATABASE | SDC_VIRTUAL_MODE_AWARE).err()
+        } else {
+            None
+        };
+        if path_error.is_some() || retained.len() == paths.len() {
+            for device in attached.by_ref() {
+                detach(&device.DeviceName)?;
+            }
+        }
+        let (active, _) = display_config(ACTIVE_PATH_FLAGS)?;
+        let devices: Vec<_> = virtual_devices().collect();
+        if desktop_without_virtual_paths(&active, &devices).len() != active.len()
+            || devices.iter().any(|device| device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0)
+        {
+            return Err(match path_error {
+                Some(code) => format!("Windows kept a virtual monitor attached after rejecting the display configuration (code {code})."),
+                None => "Windows still reports the virtual monitor as active after disconnecting it.".into(),
+            });
+        }
+        Ok(true)
+    }
+
     fn attach_with_display_config(device: &DISPLAY_DEVICEW, mode: &DEVMODEW) -> Result<[u16; 32], String> {
         // Use the legacy index fields for this query and its matching SetDisplayConfig call.
         let (paths, mut modes) = display_config(QDC_ALL_PATHS)?;
@@ -581,11 +639,12 @@ pub mod windows {
                 .max_by_key(|(right, _)| *right)
                 .ok_or("Windows did not report an active physical display.")?;
             mode.dmFields |= DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
-            let original_mode = if installed_by_deskcast() { None } else {
+            let managed = installed_by_deskcast();
+            let original_mode = if managed { None } else {
                 read_mode(&device.DeviceName, ENUM_CURRENT_SETTINGS)
             };
             let mut display = Self { name: text(&device.DeviceName), device: device.DeviceName,
-                needs_cleanup: true, original_mode };
+                needs_cleanup: true, managed, original_mode };
             let saved_position = placement.and_then(|saved| layout::restore(&monitors, saved, (width, height)));
             if let Some((x, y)) = saved_position.filter(|position| *position != default_position) {
                 mode.Anonymous1.Anonymous2.dmPosition = POINTL { x, y };
@@ -644,7 +703,9 @@ pub mod windows {
                 && device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0) {
                 return Err("Set a physical monitor as your main display before removing the virtual display.".into());
             }
-            if let Some(mode) = &self.original_mode {
+            if self.managed {
+                park_idle_display()?;
+            } else if let Some(mode) = &self.original_mode {
                 apply_mode(&self.device, mode)?;
             } else if self.active() {
                 detach(&self.device)?;

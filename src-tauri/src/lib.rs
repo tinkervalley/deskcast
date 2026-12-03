@@ -636,6 +636,11 @@ async fn mirror_start(
         #[cfg(windows)]
         if !sending {
             disconnect_virtual_display(&state, &mut current)?;
+            if virtual_resolution.is_none() {
+                if let Err(error) = virtual_display::windows::park_idle_display() {
+                    virtual_display_log_line(&app, &format!("Before Mirror: {error}"));
+                }
+            }
         }
         #[cfg(windows)]
         let (display, new_display) = if let Some((width, height)) = virtual_resolution {
@@ -793,7 +798,7 @@ fn disconnect_virtual_display(state: &AppState, current: &mut Option<ActiveExten
     Ok(())
 }
 
-/// Refresh discovery after a network change or wake.
+/// Refresh discovery after a network change or wake and check for desktop changes.
 fn spawn_network_watcher(app: AppHandle) {
     std::thread::spawn(move || {
         const TICK: Duration = Duration::from_secs(3);
@@ -801,10 +806,13 @@ fn spawn_network_watcher(app: AppHandle) {
         let mut last = SystemTime::now();
         #[cfg(windows)]
         let mut tray_light_mode = tray_icon::uses_light_mode();
+        #[cfg(windows)]
+        let mut idle_display_error = None;
         loop {
             std::thread::sleep(TICK);
             #[cfg(windows)]
             {
+                check_idle_display(&app, &mut idle_display_error);
                 let light_mode = tray_icon::uses_light_mode();
                 if light_mode != tray_light_mode {
                     tray_light_mode = light_mode;
@@ -828,6 +836,32 @@ fn spawn_network_watcher(app: AppHandle) {
             }
         }
     });
+}
+
+#[cfg(windows)]
+fn check_idle_display(app: &AppHandle, last_error: &mut Option<String>) {
+    let state = app.state::<AppState>();
+    let Ok(mut current) = state.virtual_display.try_lock() else {
+        return;
+    };
+    if !the_mirror(app).is_ok_and(|mirror| !mirror.snapshot().is_sending()) {
+        return;
+    }
+    let result = disconnect_virtual_display(&state, &mut current)
+        .and_then(|()| virtual_display::windows::park_idle_display());
+    match result {
+        Ok(disconnected) => {
+            if disconnected {
+                virtual_display_log_line(app, "Disconnected a virtual monitor Windows reattached while idle.");
+            }
+            *last_error = None;
+        }
+        Err(error) if last_error.as_ref() != Some(&error) => {
+            virtual_display_log_line(app, &format!("Idle: {error}"));
+            *last_error = Some(error);
+        }
+        Err(_) => {}
+    }
 }
 
 /// The work area (screen minus taskbar) the panel opens on: the monitor with the tray icon, else the primary one.
@@ -1013,20 +1047,9 @@ pub fn run() {
         .manage(AppState::default())
         .setup(|app| {
             #[cfg(windows)]
-            if let Err(error) = virtual_display::windows::park_installed_display(false) {
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    let state = handle.state::<AppState>();
-                    let current = state.virtual_display.lock().unwrap();
-                    if current.is_none() {
-                        let result = virtual_display::windows::park_installed_display(true);
-                        let message = match &result {
-                            Ok(message) => *message,
-                            Err(error) => error.as_str(),
-                        };
-                        virtual_display_log_line(&handle, &format!("Startup: {error} Retry: {message}"));
-                    }
-                });
+            match virtual_display::windows::park_installed_display(false) {
+                Ok(message) => virtual_display_log_line(app.handle(), &format!("Startup: {message}")),
+                Err(error) => virtual_display_log_line(app.handle(), &format!("Startup: {error}")),
             }
             #[cfg(windows)]
             if let Err(error) = migrate_windows_profile(app.handle()) {
@@ -1165,8 +1188,11 @@ pub fn run() {
                 let state = app.state::<AppState>();
                 let mut current = state.virtual_display.lock().unwrap();
                 if let Err(error) = disconnect_virtual_display(&state, &mut current) {
-                    eprintln!("DeskCast: {error}");
+                    virtual_display_log_line(app, &format!("Exit: {error}"));
                     drop(current.take());
+                }
+                if let Err(error) = virtual_display::windows::park_idle_display() {
+                    virtual_display_log_line(app, &format!("Exit: {error}"));
                 }
             }
             app.state::<AppState>().sidecars.shutdown();

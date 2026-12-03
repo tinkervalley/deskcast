@@ -25,17 +25,31 @@ if ($catalog.Status -ne 'Valid' -or $catalog.SignerCertificate.Subject -notmatch
 }
 
 # This device and its settings can also belong to another application.
+$configKey = 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver'
+$configFolder = Get-ItemPropertyValue -LiteralPath $configKey -Name VDDPATH -ErrorAction SilentlyContinue
+$managedFolder = Join-Path $env:ProgramFiles 'DeskCast Virtual Display'
 $existing = Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" |
     Where-Object { $_.HardwareID -contains $hardwareId } | Select-Object -First 1
 if ($existing -and $existing.ConfigManagerErrorCode -eq 0) {
-    Write-Output 'Using the installed MttVDD device.'
+    if ($configFolder -eq $managedFolder) {
+        # An older build may have left the device started with no usable monitor path.
+        # Restart our adapter so it announces the monitor again before setup disconnects it.
+        & "$env:WINDIR\System32\pnputil.exe" /restart-device $existing.PNPDeviceID
+        $restartCode = $LASTEXITCODE
+        if ($restartCode -eq 3010) { exit 3010 }
+        if ($restartCode -eq 0) {
+            Write-Output 'Restarted the Display Cast virtual display adapter.'
+        } else {
+            Write-Output "Could not restart the Display Cast virtual display adapter (code $restartCode). Continuing with idle cleanup."
+        }
+    } else {
+        Write-Output 'Using the existing MttVDD device managed outside Display Cast.'
+    }
     exit 0
 }
 
-$configKey = 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver'
-$configFolder = Get-ItemPropertyValue -LiteralPath $configKey -Name VDDPATH -ErrorAction SilentlyContinue
 if (-not $configFolder) {
-    $configFolder = Join-Path $env:ProgramFiles 'DeskCast Virtual Display'
+    $configFolder = $managedFolder
     $configFile = Join-Path $configFolder 'vdd_settings.xml'
     [xml]$settings = Get-Content -LiteralPath (Join-Path $PackageDirectory 'vdd_settings.xml') -Raw
     $resolution = $settings.CreateElement('resolution')
