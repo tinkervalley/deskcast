@@ -1007,8 +1007,8 @@ fn spawn_foreground_watch(app: AppHandle) {
             let down = |key: u16| (GetAsyncKeyState(key as i32) as u16) & 0x8000 != 0;
             if pressed && is_cast_shortcut(info.vkCode, down(VK_LWIN) || down(VK_RWIN), down(VK_CONTROL), down(VK_MENU), down(VK_SHIFT)) {
                 if let Some(app) = APP.get() {
-                    let app = app.clone();
-                    let _ = app.run_on_main_thread(move || show_panel(&app));
+                    let panel = app.clone();
+                    let _ = app.run_on_main_thread(move || show_panel(&panel));
                 }
                 return 1;
             }

@@ -294,7 +294,7 @@ public sealed partial class MainWindow : Window
         var moved = new List<FrameworkElement>();
         void Take(FrameworkElement element)
         {
-            if (element.Parent is Panel parent) parent.Children.Remove(element);
+            if (element.Parent is Microsoft.UI.Xaml.Controls.Panel parent) parent.Children.Remove(element);
             panel.Children.Add(element);
             moved.Add(element);
         }
@@ -342,7 +342,7 @@ public sealed partial class MainWindow : Window
         {
             foreach (var element in moved)
             {
-                if (element.Parent is Panel parent) parent.Children.Remove(element);
+                if (element.Parent is Microsoft.UI.Xaml.Controls.Panel parent) parent.Children.Remove(element);
                 OptionStore.Children.Add(element);
             }
             RenderStatus();
