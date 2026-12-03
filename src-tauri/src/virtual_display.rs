@@ -497,7 +497,7 @@ pub mod windows {
                 ids.as_mut_ptr().cast(), std::mem::size_of_val(&ids) as u32, null_mut())
         };
         (ok != 0).then(|| {
-            ids.split(|ch| *ch == 0).take_while(|id| !id.is_empty()).map(|id| text(id)).collect()
+            ids.split(|ch| *ch == 0).take_while(|id| !id.is_empty()).map(text).collect()
         })
     }
 
@@ -585,7 +585,7 @@ pub mod windows {
             format!("Could not request a virtual display change ({error}). Reinstall Display Cast.")
         })?;
         write!(file, "{request}").map_err(|error| format!("Could not request a virtual display change ({error})."))?;
-        file.sync_all().ok();
+        let _ = file.sync_all();
         let output = std::process::Command::new("schtasks")
             .args(["/Run", "/TN", TASK_NAME])
             .creation_flags(CREATE_NO_WINDOW)
