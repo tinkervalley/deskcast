@@ -126,16 +126,20 @@ pub mod windows {
     use windows_sys::Win32::Devices::Display::{
         DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
         SetDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
-        DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
-        DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS, QDC_VIRTUAL_MODE_AWARE,
-        SDC_APPLY, SDC_SAVE_TO_DATABASE, SDC_USE_SUPPLIED_DISPLAY_CONFIG, SDC_VIRTUAL_MODE_AWARE,
+        DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_0, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+        DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_PIXELFORMAT_32BPP, DISPLAYCONFIG_ROTATION_IDENTITY,
+        DISPLAYCONFIG_SCALING_PREFERRED, DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_SOURCE_MODE, DISPLAYCONFIG_TARGET_DEVICE_NAME,
+        QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, QDC_VIRTUAL_MODE_AWARE, SDC_APPLY, SDC_SAVE_TO_DATABASE,
+        SDC_USE_SUPPLIED_DISPLAY_CONFIG, SDC_VIRTUAL_MODE_AWARE,
     };
-    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, POINTL};
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, LUID, POINTL};
     use windows_sys::Win32::Graphics::Gdi::{
         ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, CDS_NORESET,
         CDS_UPDATEREGISTRY, DEVMODEW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP,
-        DISPLAY_DEVICE_PRIMARY_DEVICE, DISP_CHANGE_SUCCESSFUL, DM_POSITION, DM_PELSHEIGHT,
-        DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
+        DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAYCONFIG_PATH_ACTIVE, DISPLAYCONFIG_PATH_MODE_IDX_INVALID,
+        DISP_CHANGE_SUCCESSFUL, DM_POSITION, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
     };
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
@@ -298,24 +302,7 @@ pub mod windows {
         Ok(())
     }
 
-    fn is_attached(device: &[u16; 32]) -> bool {
-        devices().any(|output| output.DeviceName == *device
-            && output.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0)
-    }
-
-    fn detach(device: &[u16; 32]) -> Result<(), String> {
-        let mode = DEVMODEW {
-            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
-            dmFields: DM_POSITION,
-            ..Default::default()
-        };
-        if apply_mode(device, &mode).is_ok() && !is_attached(device) {
-            return Ok(());
-        }
-        // Some display drivers keep their path active after the legacy display API call.
-        // Submit the current topology with only this virtual output removed.
-        let name = text(device);
-        let flags = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE;
+    fn display_config(flags: u32) -> Result<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>), String> {
         for _ in 0..3 {
             let (mut path_count, mut mode_count) = (0, 0);
             let status = unsafe { GetDisplayConfigBufferSizes(flags, &mut path_count, &mut mode_count) };
@@ -332,47 +319,172 @@ pub mod windows {
                 continue;
             }
             if status != ERROR_SUCCESS {
-                return Err(format!("Windows could not read the active displays (code {status})."));
+                return Err(format!("Windows could not read the display paths (code {status})."));
             }
-            let mut retained = Vec::with_capacity(path_count as usize);
-            for path in paths.into_iter().take(path_count as usize) {
-                let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
-                    header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
-                        r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
-                        size: std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
-                        adapterId: path.sourceInfo.adapterId,
-                        id: path.sourceInfo.id,
-                    },
-                    ..Default::default()
-                };
-                let status = unsafe { DisplayConfigGetDeviceInfo(&mut source.header) };
-                if status != 0 {
-                    return Err(format!("Windows could not identify a display path (code {status})."));
-                }
-                if !text(&source.viewGdiDeviceName).eq_ignore_ascii_case(&name) {
-                    retained.push(path);
-                }
-            }
-            if retained.len() == path_count as usize && !is_attached(device) {
-                return Ok(());
-            }
-            if retained.is_empty() || retained.len() + 1 != path_count as usize {
-                return Err("Windows did not report one removable virtual display path.".into());
-            }
-            let status = unsafe {
-                SetDisplayConfig(retained.len() as u32, retained.as_ptr(), mode_count, modes.as_ptr(),
-                    SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE | SDC_VIRTUAL_MODE_AWARE)
-            };
-            if status != 0 {
-                return Err(format!("Windows could not disconnect the virtual display (code {status})."));
-            }
-            return if is_attached(device) {
-                Err("Windows still reports the virtual display as connected.".into())
-            } else {
-                Ok(())
-            };
+            paths.truncate(path_count as usize);
+            modes.truncate(mode_count as usize);
+            return Ok((paths, modes));
         }
-        Err("The display topology changed while disconnecting the virtual display.".into())
+        Err("The Windows display topology changed while it was being read.".into())
+    }
+
+    fn source_name(path: &DISPLAYCONFIG_PATH_INFO) -> Result<[u16; 32], i32> {
+        let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                size: std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                adapterId: path.sourceInfo.adapterId,
+                id: path.sourceInfo.id,
+            },
+            ..Default::default()
+        };
+        let status = unsafe { DisplayConfigGetDeviceInfo(&mut source.header) };
+        if status == 0 { Ok(source.viewGdiDeviceName) } else { Err(status) }
+    }
+
+    fn target_monitor_id(path: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
+        let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                size: std::mem::size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+                adapterId: path.targetInfo.adapterId,
+                id: path.targetInfo.id,
+            },
+            ..Default::default()
+        };
+        let status = unsafe { DisplayConfigGetDeviceInfo(&mut target.header) };
+        (status == 0).then(|| text(&target.monitorDevicePath).to_ascii_lowercase())
+    }
+
+    fn same_adapter(a: LUID, b: LUID) -> bool {
+        a.HighPart == b.HighPart && a.LowPart == b.LowPart
+    }
+
+    fn same_source(a: &DISPLAYCONFIG_PATH_INFO, b: &DISPLAYCONFIG_PATH_INFO) -> bool {
+        a.sourceInfo.id == b.sourceInfo.id && same_adapter(a.sourceInfo.adapterId, b.sourceInfo.adapterId)
+    }
+
+    fn same_target(a: &DISPLAYCONFIG_PATH_INFO, b: &DISPLAYCONFIG_PATH_INFO) -> bool {
+        a.targetInfo.id == b.targetInfo.id && same_adapter(a.targetInfo.adapterId, b.targetInfo.adapterId)
+    }
+
+    fn set_display_config(paths: &[DISPLAYCONFIG_PATH_INFO], modes: &[DISPLAYCONFIG_MODE_INFO], flags: u32) -> Result<(), i32> {
+        let status = unsafe {
+            SetDisplayConfig(paths.len() as u32, paths.as_ptr(), modes.len() as u32, modes.as_ptr(),
+                SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | flags)
+        };
+        if status == 0 { Ok(()) } else { Err(status) }
+    }
+
+    fn is_attached(device: &[u16; 32]) -> bool {
+        devices().any(|output| output.DeviceName == *device
+            && output.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0)
+    }
+
+    fn attach_with_display_config(device: &DISPLAY_DEVICEW, mode: &DEVMODEW) -> Result<[u16; 32], String> {
+        // Use the legacy index fields for this query and its matching SetDisplayConfig call.
+        let (paths, mut modes) = display_config(QDC_ALL_PATHS)?;
+        let mut active: Vec<_> = paths.iter().copied().filter(|path| path.flags & DISPLAYCONFIG_PATH_ACTIVE != 0).collect();
+        if active.is_empty() {
+            return Err("Windows did not report an active desktop to extend.".into());
+        }
+        let monitor = monitor_id(device);
+        let source = text(&device.DeviceName);
+        let available = paths.into_iter().filter(|path| path.targetInfo.targetAvailable != 0
+            && !active.iter().any(|existing| same_source(existing, path) || same_target(existing, path)));
+        let mut candidates = available.filter_map(|path| {
+            if monitor.as_ref().is_some_and(|id| target_monitor_id(&path).as_ref() == Some(id)) {
+                return Some((true, path));
+            }
+            let name = source_name(&path).ok()?;
+            text(&name).eq_ignore_ascii_case(&source).then_some((false, path))
+        }).collect::<Vec<_>>();
+        // Prefer the monitor interface over the GDI source name. Do not guess between
+        // two possible targets when Windows can only identify the adapter's source.
+        if candidates.iter().any(|(matched_monitor, _)| *matched_monitor) {
+            candidates.retain(|(matched_monitor, _)| *matched_monitor);
+        }
+        let Some(&(_, mut path)) = candidates.first() else {
+            return Err("Windows did not report an available path for the installed virtual monitor.".into());
+        };
+        if candidates.iter().any(|(_, other)| !same_target(other, &path)) {
+            return Err("Windows reported more than one possible virtual monitor.".into());
+        }
+        let mode_index = modes.len();
+        modes.push(DISPLAYCONFIG_MODE_INFO {
+            infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+            id: path.sourceInfo.id,
+            adapterId: path.sourceInfo.adapterId,
+            Anonymous: DISPLAYCONFIG_MODE_INFO_0 {
+                sourceMode: DISPLAYCONFIG_SOURCE_MODE {
+                    width: mode.dmPelsWidth,
+                    height: mode.dmPelsHeight,
+                    pixelFormat: DISPLAYCONFIG_PIXELFORMAT_32BPP,
+                    position: unsafe { mode.Anonymous1.Anonymous2.dmPosition },
+                },
+            },
+        });
+        path.flags |= DISPLAYCONFIG_PATH_ACTIVE;
+        path.sourceInfo.Anonymous.modeInfoIdx = mode_index as u32;
+        path.targetInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        path.targetInfo.rotation = DISPLAYCONFIG_ROTATION_IDENTITY;
+        path.targetInfo.scaling = DISPLAYCONFIG_SCALING_PREFERRED;
+        path.targetInfo.refreshRate = Default::default();
+        path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
+        active.push(path);
+        set_display_config(&active, &modes, 0)
+            .map_err(|code| format!("Windows could not activate the virtual monitor path (code {code})."))?;
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            if let Ok(name) = source_name(&path) {
+                if is_attached(&name) {
+                    return Ok(name);
+                }
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        active.pop();
+        let rollback = set_display_config(&active, &modes[..mode_index], 0);
+        Err(match rollback {
+            Ok(()) => "Windows applied the display configuration but did not expose the virtual monitor.".into(),
+            Err(code) => format!("Windows did not expose the virtual monitor and could not restore the previous layout (code {code})."),
+        })
+    }
+
+    fn detach(device: &[u16; 32]) -> Result<(), String> {
+        let mode = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            dmFields: DM_POSITION,
+            ..Default::default()
+        };
+        if apply_mode(device, &mode).is_ok() && !is_attached(device) {
+            return Ok(());
+        }
+        // Submit the active topology with just the requested virtual output removed.
+        let (paths, modes) = display_config(QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE)?;
+        let mut retained = Vec::with_capacity(paths.len());
+        for path in &paths {
+            let name = source_name(path).map_err(|code| format!("Windows could not identify a display path (code {code})."))?;
+            if name != *device {
+                retained.push(*path);
+            }
+        }
+        if retained.len() == paths.len() && !is_attached(device) {
+            return Ok(());
+        }
+        if retained.is_empty() || retained.len() + 1 != paths.len() {
+            return Err("Windows did not report one removable virtual display path.".into());
+        }
+        set_display_config(&retained, &modes, SDC_SAVE_TO_DATABASE | SDC_VIRTUAL_MODE_AWARE)
+            .map_err(|code| format!("Windows could not disconnect the virtual display (code {code})."))?;
+        if is_attached(device) {
+            return Err("Windows still reports the virtual display as connected.".into());
+        }
+        Ok(())
     }
 
     impl Display {
@@ -401,17 +513,30 @@ pub mod windows {
             let saved_position = placement.and_then(|saved| layout::restore(&monitors, saved, (width, height)));
             if let Some((x, y)) = saved_position.filter(|position| *position != default_position) {
                 mode.Anonymous1.Anonymous2.dmPosition = POINTL { x, y };
-                if apply_mode(&display.device, &mode).is_ok() {
+                if display.activate(&device, &mode).is_ok() {
                     return Ok(display);
                 }
             }
             let (x, y) = default_position;
             mode.Anonymous1.Anonymous2.dmPosition = POINTL { x, y };
-            if let Err(error) = apply_mode(&display.device, &mode) {
+            if let Err(error) = display.activate(&device, &mode) {
                 let _ = display.remove();
                 return Err(error);
             }
             Ok(display)
+        }
+
+        fn activate(&mut self, device: &DISPLAY_DEVICEW, mode: &DEVMODEW) -> Result<(), String> {
+            let error = match apply_mode(&self.device, mode) {
+                Ok(()) if self.active() => return Ok(()),
+                Ok(()) => "Windows did not attach the virtual monitor with the display mode API.".into(),
+                Err(error) => error,
+            };
+            let name = attach_with_display_config(device, mode)
+                .map_err(|fallback| format!("{error} {fallback}"))?;
+            self.name = text(&name);
+            self.device = name;
+            Ok(())
         }
 
         pub fn active(&self) -> bool {

@@ -651,8 +651,14 @@ async fn mirror_start(
                 let saved_placement = identifier.as_ref().and_then(|id| {
                     state.prefs.lock().unwrap().extend_profiles.get(id)?.placement.clone()
                 });
-                let virtual_display = virtual_display::windows::Display::create(width, height, saved_placement.as_ref())?;
-                let index = capture_display(&mirror, &sender, &virtual_display.name, Some((width, height)))?;
+                let log_error = |error: String| {
+                    virtual_display_log_line(&app, &format!("Extend at {width}x{height}: {error}"));
+                    error
+                };
+                let virtual_display = virtual_display::windows::Display::create(width, height, saved_placement.as_ref())
+                    .map_err(log_error)?;
+                let index = capture_display(&mirror, &sender, &virtual_display.name, Some((width, height)))
+                    .map_err(log_error)?;
                 let starting_placement = virtual_display.profile().and_then(|profile| profile.placement);
                 (Some(index), Some(ActiveExtension {
                     display: virtual_display, identifier, starting_placement, resolution: (width, height),
@@ -734,6 +740,15 @@ async fn virtual_display_status(app: AppHandle) -> Result<virtual_display::Statu
     {
         let _ = app;
         Ok(virtual_display::Status { resolutions: virtual_display::RESOLUTIONS.to_vec(), ..Default::default() })
+    }
+}
+
+#[cfg(windows)]
+fn virtual_display_log_line(app: &AppHandle, message: &str) {
+    if let Ok(directory) = app.path().app_log_dir() {
+        if let Some(log) = rotating_log::shared(&directory.join("virtual-display.log")) {
+            log.write_line(message);
+        }
     }
 }
 
@@ -1009,11 +1024,7 @@ pub fn run() {
                             Ok(message) => *message,
                             Err(error) => error.as_str(),
                         };
-                        if let Ok(directory) = handle.path().app_log_dir() {
-                            if let Some(log) = rotating_log::shared(&directory.join("virtual-display.log")) {
-                                log.write_line(&format!("Startup: {error} Retry: {message}"));
-                            }
-                        }
+                        virtual_display_log_line(&handle, &format!("Startup: {error} Retry: {message}"));
                     }
                 });
             }
