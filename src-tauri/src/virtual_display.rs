@@ -120,12 +120,19 @@ mod layout {
 
 #[cfg(windows)]
 pub mod windows {
+    use std::collections::HashMap;
     use std::ptr::{null, null_mut};
     use std::time::{Duration, Instant};
 
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList, SetupDiGetDeviceInterfaceDetailW,
+        SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDeviceInterfaceW, HDEVINFO, SPDRP_HARDWAREID,
+        SP_DEVICE_INTERFACE_DATA, SP_DEVINFO_DATA,
+    };
     use windows_sys::Win32::Devices::Display::{
         DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
-        SetDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+        SetDisplayConfig, DISPLAYCONFIG_ADAPTER_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME,
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
         DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
         DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_0, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
         DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_PIXELFORMAT_32BPP, DISPLAYCONFIG_ROTATION_IDENTITY,
@@ -134,7 +141,7 @@ pub mod windows {
         QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, QDC_VIRTUAL_MODE_AWARE, SDC_APPLY, SDC_SAVE_TO_DATABASE,
         SDC_USE_SUPPLIED_DISPLAY_CONFIG, SDC_VIRTUAL_MODE_AWARE,
     };
-    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, LUID, POINTL};
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, INVALID_HANDLE_VALUE, LUID, POINTL};
     use windows_sys::Win32::Graphics::Gdi::{
         ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, CDS_NORESET,
         CDS_UPDATEREGISTRY, DEVMODEW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP,
@@ -146,6 +153,8 @@ pub mod windows {
     use windows_sys::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
 
     use super::{layout::{self, Monitor, Rect}, Placement};
+
+    const VIRTUAL_ADAPTER_HARDWARE_ID: &str = r"root\mttvdd";
 
     pub struct Display {
         pub name: String,
@@ -169,7 +178,7 @@ pub mod windows {
     }
 
     fn is_virtual(device: &DISPLAY_DEVICEW) -> bool {
-        text(&device.DeviceID).to_ascii_lowercase().contains(r"root\mttvdd")
+        text(&device.DeviceID).to_ascii_lowercase().contains(VIRTUAL_ADAPTER_HARDWARE_ID)
             || text(&device.DeviceString).eq_ignore_ascii_case("Virtual Display Driver")
     }
 
@@ -356,6 +365,61 @@ pub mod windows {
         (status == 0).then(|| text(&target.monitorDevicePath).to_ascii_lowercase())
     }
 
+    struct DeviceInfoSet(HDEVINFO);
+
+    impl Drop for DeviceInfoSet {
+        fn drop(&mut self) {
+            unsafe { SetupDiDestroyDeviceInfoList(self.0) };
+        }
+    }
+
+    fn is_virtual_adapter(adapter_id: LUID) -> bool {
+        let mut adapter = DISPLAYCONFIG_ADAPTER_NAME {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME,
+                size: std::mem::size_of::<DISPLAYCONFIG_ADAPTER_NAME>() as u32,
+                adapterId: adapter_id,
+                id: 0,
+            },
+            ..Default::default()
+        };
+        if unsafe { DisplayConfigGetDeviceInfo(&mut adapter.header) } != 0 {
+            return false;
+        }
+        let handle = unsafe { SetupDiCreateDeviceInfoList(null(), null_mut()) };
+        if handle == INVALID_HANDLE_VALUE as HDEVINFO {
+            return false;
+        }
+        let devices = DeviceInfoSet(handle);
+        let mut interface = SP_DEVICE_INTERFACE_DATA {
+            cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+            ..Default::default()
+        };
+        let mut device = SP_DEVINFO_DATA {
+            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        let mut ids = [0u16; 512];
+        unsafe {
+            if SetupDiOpenDeviceInterfaceW(devices.0, adapter.adapterDevicePath.as_ptr(), 0, &mut interface) == 0 {
+                return false;
+            }
+            // A null detail buffer still returns the devnode in DeviceInfoData.
+            if SetupDiGetDeviceInterfaceDetailW(devices.0, &interface, null_mut(), 0, null_mut(), &mut device) == 0
+                && GetLastError() != ERROR_INSUFFICIENT_BUFFER
+            {
+                return false;
+            }
+            if SetupDiGetDeviceRegistryPropertyW(devices.0, &device, SPDRP_HARDWAREID, null_mut(),
+                ids.as_mut_ptr().cast(), std::mem::size_of_val(&ids) as u32, null_mut()) == 0
+            {
+                return false;
+            }
+        }
+        ids.split(|ch| *ch == 0).take_while(|id| !id.is_empty())
+            .any(|id| text(id).eq_ignore_ascii_case(VIRTUAL_ADAPTER_HARDWARE_ID))
+    }
+
     fn same_adapter(a: LUID, b: LUID) -> bool {
         a.HighPart == b.HighPart && a.LowPart == b.LowPart
     }
@@ -390,24 +454,36 @@ pub mod windows {
         }
         let monitor = monitor_id(device);
         let source = text(&device.DeviceName);
-        let available = paths.into_iter().filter(|path| path.targetInfo.targetAvailable != 0
-            && !active.iter().any(|existing| same_source(existing, path) || same_target(existing, path)));
-        let mut candidates = available.filter_map(|path| {
-            if monitor.as_ref().is_some_and(|id| target_monitor_id(&path).as_ref() == Some(id)) {
-                return Some((true, path));
+        let mut adapters = HashMap::new();
+        let mut matched = 0;
+        let mut available = 0;
+        let mut candidates = Vec::new();
+        for path in &paths {
+            let id = path.targetInfo.adapterId;
+            let virtual_adapter = *adapters.entry((id.HighPart, id.LowPart))
+                .or_insert_with(|| is_virtual_adapter(id));
+            let priority = if monitor.as_ref().is_some_and(|id| target_monitor_id(path).as_ref() == Some(id)) {
+                3
+            } else if source_name(path).is_ok_and(|name| text(&name).eq_ignore_ascii_case(&source)) {
+                2
+            } else if virtual_adapter {
+                // An inactive indirect display can have no monitor interface or GDI name.
+                1
+            } else {
+                continue;
+            };
+            matched += 1;
+            if path.targetInfo.targetAvailable != 0 {
+                available += 1;
+                if !active.iter().any(|existing| same_source(existing, path) || same_target(existing, path)) {
+                    candidates.push((priority, *path));
+                }
             }
-            let name = source_name(&path).ok()?;
-            text(&name).eq_ignore_ascii_case(&source).then_some((false, path))
-        }).collect::<Vec<_>>();
-        // Prefer the monitor interface over the GDI source name. Do not guess between
-        // two possible targets when Windows can only identify the adapter's source.
-        if candidates.iter().any(|(matched_monitor, _)| *matched_monitor) {
-            candidates.retain(|(matched_monitor, _)| *matched_monitor);
         }
-        let Some(&(_, mut path)) = candidates.first() else {
-            return Err("Windows did not report an available path for the installed virtual monitor.".into());
+        let Some(&(priority, mut path)) = candidates.iter().max_by_key(|(priority, _)| *priority) else {
+            return Err(format!("Windows did not expose a usable virtual monitor path ({} paths, {matched} matched the driver, {available} available).", paths.len()));
         };
-        if candidates.iter().any(|(_, other)| !same_target(other, &path)) {
+        if candidates.iter().any(|(rank, other)| *rank == priority && !same_target(other, &path)) {
             return Err("Windows reported more than one possible virtual monitor.".into());
         }
         let mode_index = modes.len();
@@ -527,6 +603,12 @@ pub mod windows {
         }
 
         fn activate(&mut self, device: &DISPLAY_DEVICEW, mode: &DEVMODEW) -> Result<(), String> {
+            if self.active() && read_mode(&self.device, ENUM_CURRENT_SETTINGS).is_some_and(|current| {
+                let (current, wanted) = (bounds(&current), bounds(mode));
+                (current.x, current.y, current.width, current.height) == (wanted.x, wanted.y, wanted.width, wanted.height)
+            }) {
+                return Ok(());
+            }
             let error = match apply_mode(&self.device, mode) {
                 Ok(()) if self.active() => return Ok(()),
                 Ok(()) => "Windows did not attach the virtual monitor with the display mode API.".into(),

@@ -6,6 +6,7 @@
     <Grid x:Name="Root">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -36,7 +37,17 @@
                 </Button.Flyout>
             </Button>
         </Grid>
-        <Grid Grid.Row="1">
+        <Border x:Name="ActiveSharing" Grid.Row="1" Visibility="Collapsed" Padding="18,12"
+            BorderThickness="0,0,0,1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="Active connections" Style="{StaticResource BodyStrongTextBlockStyle}"
+                    AutomationProperties.HeadingLevel="Level1" />
+                <ScrollViewer MaxHeight="132" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="ActiveSharingRows" Spacing="8" />
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="2">
             <Grid x:Name="DevicePage" Padding="18,14,18,12" RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -79,18 +90,13 @@
                 </StackPanel>
             </ScrollViewer>
         </Grid>
-        <StackPanel Grid.Row="2" Spacing="8" Padding="18,8,18,14">
+        <StackPanel Grid.Row="3" Spacing="8" Padding="18,8,18,14">
             <InfoBar x:Name="Notice" IsClosable="True" />
             <Button x:Name="ContinueToConnection" Content="Connect" Click="ContinueClicked"
                 Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Visibility="Collapsed" />
-            <Grid x:Name="ShareFooter" ColumnSpacing="8" Visibility="Collapsed">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+            <Grid x:Name="ShareFooter" Visibility="Collapsed">
                 <Button x:Name="Share" Content="Connect" Click="ShareClicked"
                     Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" />
-                <Button x:Name="StopScreen" Grid.Column="1" Content="Stop sharing" Click="StopScreenClicked" Visibility="Collapsed" />
             </Grid>
         </StackPanel>
     </Grid>

@@ -18,10 +18,13 @@ public sealed partial class MainWindow : Window
     }
 
     private sealed record Choice(string Label, object? Value);
+    private sealed record ScreenSession(string Address, string Name, string Status, string Action, bool Stopping);
     private readonly Backend backend = new();
     private readonly Dictionary<string, TaskCompletionSource<JsonElement>> senderRequests = new();
     private readonly List<Device> discovered = [];
     private readonly Dictionary<string, bool> mediaStatus = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> stoppingScreens = new(StringComparer.OrdinalIgnoreCase);
+    private ScreenSession[] displayedSessions = [];
     private JsonElement prefs;
     private JsonElement targets;
     private int mirrorRevision;
@@ -68,6 +71,7 @@ public sealed partial class MainWindow : Window
         {
             prefs = await backend.Call("get_prefs");
             targets = (await backend.Call("mirror_status")).Property("targets");
+            RenderStatus();
             await Refresh();
         }
         catch (Exception error) { ShowError(error.Message); }
@@ -347,16 +351,57 @@ public sealed partial class MainWindow : Window
     private static bool IsSending(JsonElement target) => target.Text("phase") is "connecting" or "code" or "mirroring";
     private JsonElement StatusFor(Device device) => targets.Items().FirstOrDefault(target => target.Text("target") == device.Address);
 
+    private void RenderActiveSharing()
+    {
+        var sessions = targets.Items().Where(IsSending).Select(target =>
+        {
+            var address = target.Text("target")!;
+            var stopping = stoppingScreens.Contains(address);
+            var connected = target.Text("phase") == "mirroring";
+            var status = target.Text("phase") switch
+            {
+                "code" => "Waiting for AirPlay code",
+                "mirroring" when activeExtend == true => "Extended desktop",
+                "mirroring" when activeExtend == false => "Mirroring screen",
+                "mirroring" => "Sharing screen",
+                _ => "Connecting…",
+            };
+            return new ScreenSession(address, target.Text("device") ?? address, status,
+                stopping ? "Stopping…" : connected ? "Stop sharing" : "Cancel", stopping);
+        }).ToArray();
+        if (sessions.SequenceEqual(displayedSessions)) return;
+        displayedSessions = sessions;
+        ActiveSharing.Visibility = sessions.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ActiveSharingRows.Children.Clear();
+        foreach (var session in sessions)
+        {
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var details = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            details.Children.Add(new TextBlock { Text = session.Name, TextTrimming = TextTrimming.CharacterEllipsis });
+            details.Children.Add(new TextBlock { Text = session.Status, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
+            var action = new Button { Content = session.Action, IsEnabled = !session.Stopping, MinHeight = 32 };
+            AutomationProperties.SetName(action, session.Action + " with " + session.Name);
+            action.Click += async (_, _) => await StopScreenSharing(session.Address);
+            Grid.SetColumn(action, 1);
+            row.Children.Add(details);
+            row.Children.Add(action);
+            ActiveSharingRows.Children.Add(row);
+        }
+    }
+
     private void RenderStatus()
     {
         if (Share is null) return;
+        RenderActiveSharing();
         var target = selected is null ? default : StatusFor(selected);
         var sending = IsSending(target);
         var extend = ShareMode.SelectedIndex == 1;
         var canUseMode = activeExtend is null || activeExtend == extend;
         Share.IsEnabled = !sharing && !loadingOptions && !sending && canUseMode && (!extend || displayDriver.Flag("available"));
-        Share.Content = sending ? "Sharing screen" : sharing ? "Connecting…" : "Connect";
-        StopScreen.Visibility = sending ? Visibility.Visible : Visibility.Collapsed;
+        Share.Content = sharing ? "Connecting…" : "Connect";
+        ShareFooter.Visibility = choosingConnection && selected?.CanScreen == true && !sending ? Visibility.Visible : Visibility.Collapsed;
         var isPlaying = selected is not null && mediaStatus.ContainsKey(selected.Id);
         StopMedia.Visibility = isPlaying ? Visibility.Visible : Visibility.Collapsed;
         PauseMedia.Visibility = isPlaying && selected?.IsSpeaker != true ? Visibility.Visible : Visibility.Collapsed;
@@ -403,18 +448,22 @@ public sealed partial class MainWindow : Window
         RenderStatus();
     }
 
-    private async void StopScreenClicked(object sender, RoutedEventArgs args)
+    private async Task StopScreenSharing(string address)
     {
-        if (selected is not { } device) return;
+        if (!stoppingScreens.Add(address)) return;
+        Notice.IsOpen = false;
         await Try(async () =>
         {
+            RenderStatus();
             var revision = mirrorRevision;
-            var snapshot = await backend.Call("mirror_stop", new { target = device.Address });
+            var snapshot = await backend.Call("mirror_stop", new { target = address });
             if (mirrorRevision == revision) targets = snapshot.Property("targets");
             if (!targets.Items().Any(IsSending)) activeExtend = null;
             RenderStatus();
-            await LoadSharingOptions();
+            if (choosingConnection && selected?.CanScreen == true) await LoadSharingOptions();
         });
+        stoppingScreens.Remove(address);
+        RenderStatus();
     }
 
     private async Task PromptForScreenCode()
