@@ -30,6 +30,26 @@ $configFolder = Get-ItemPropertyValue -LiteralPath $configKey -Name VDDPATH -Err
 $managedFolder = Join-Path $env:ProgramFiles 'DeskCast Virtual Display'
 $existing = Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" |
     Where-Object { $_.HardwareID -contains $hardwareId } | Select-Object -First 1
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) {
+    $sender = Join-Path (Split-Path -Parent $PSCommandPath) 'engine\bin\open-airplay-sender.exe'
+    $rule = & netsh advfirewall firewall show rule name='DeskCast mirror sender' verbose | Out-String
+    $driverReady = $existing -and $configFolder -eq $managedFolder
+    if ($driverReady -and $rule.IndexOf($sender, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        Write-Output 'The virtual display driver is already installed.'
+        exit 0
+    }
+    $powershell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-PackageDirectory', $PackageDirectory)
+    if ($SilentInstall) { $arguments += '-SilentInstall' }
+    try {
+        $elevated = Start-Process -FilePath $powershell -ArgumentList $arguments -Verb RunAs -Wait -PassThru
+    } catch {
+        throw 'Display Cast needs administrator approval once to install its virtual display driver.'
+    }
+    if (-not $elevated) { throw 'Display Cast needs administrator approval once to install its virtual display driver.' }
+    exit $elevated.ExitCode
+}
 function Register-DisplayCastHelper {
     $helper = Join-Path (Split-Path -Parent $PSCommandPath) 'set-virtual-display-state.ps1'
     if (-not (Test-Path -LiteralPath $helper)) {
@@ -57,6 +77,11 @@ function Register-DisplayCastHelper {
     $descriptor = $task.GetSecurityDescriptor(0xF)
     if ($descriptor -notmatch 'A;;GRGX;;;AU' -and $descriptor -notmatch 'A;;0x1200a9;;;AU') {
         $task.SetSecurityDescriptor($descriptor + '(A;;GRGX;;;AU)', 0)
+    }
+    $sender = Join-Path (Split-Path -Parent $PSCommandPath) 'engine\bin\open-airplay-sender.exe'
+    if (Test-Path -LiteralPath $sender) {
+        & netsh advfirewall firewall delete rule name='DeskCast mirror sender' | Out-Null
+        & netsh advfirewall firewall add rule name='DeskCast mirror sender' dir=in action=allow program="$sender" enable=yes profile=any | Out-Null
     }
     Write-Output 'Registered the Display Cast virtual display helper.'
 }

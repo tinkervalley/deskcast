@@ -1,7 +1,9 @@
 using System.Text.Json;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Windows.Storage.Pickers;
 
 namespace DeskCast.Panel;
@@ -30,8 +32,10 @@ public sealed partial class MainWindow : Window
     private int mirrorRevision;
     private JsonElement displayDriver;
     private Device? selected;
+    private string? expandedId;
+    private Button? mirrorButton;
+    private Button? extendButton;
     private bool ready;
-    private bool choosingConnection;
     private bool loadingOptions;
     private bool refreshing;
     private bool sharing;
@@ -187,102 +191,177 @@ public sealed partial class MainWindow : Window
 
     private void RenderDevices()
     {
-        var previous = selected?.Id;
         var allowed = prefs.Strings("visible_devices").ToHashSet(StringComparer.OrdinalIgnoreCase);
         var hidden = prefs.Strings("hidden_devices").ToHashSet(StringComparer.OrdinalIgnoreCase);
         var visible = AllDevices().Where(device => (allowed.Count == 0 || allowed.Contains(device.Name)
-            || allowed.Contains(device.Id) || allowed.Contains(device.Address)) && (ShowHidden.IsChecked || !hidden.Contains(device.Id)));
-        Devices.Items.Clear();
+            || allowed.Contains(device.Id) || allowed.Contains(device.Address)) && (ShowHidden.IsChecked || !hidden.Contains(device.Id))).ToList();
+        if (expandedId is not null && visible.All(device => device.Id != expandedId)) expandedId = null;
+        mirrorButton = extendButton = null;
+        DeviceRows.Children.Clear();
         foreach (var device in visible)
         {
+            var expanded = expandedId == device.Id;
+            var sending = IsSending(StatusFor(device));
+            var subtitle = hidden.Contains(device.Id) ? "Hidden"
+                : sending && activeExtend == true ? "Extended desktop"
+                : sending ? "Sharing screen"
+                : device.Type;
+            var row = new Grid { MinHeight = 48, Padding = new Thickness(6, 4, 4, 4), ColumnSpacing = 4 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var open = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(4, 2, 4, 2),
+            };
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
             line.Children.Add(new FontIcon { Glyph = device.IsSpeaker ? "\uE7F5" : "\uE7F4", VerticalAlignment = VerticalAlignment.Center });
-            var metadata = new StackPanel { Spacing = 1 };
+            var metadata = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
             metadata.Children.Add(new TextBlock { Text = device.Name, TextTrimming = TextTrimming.CharacterEllipsis });
-            metadata.Children.Add(new TextBlock { Text = hidden.Contains(device.Id) ? "Hidden" : device.Type, FontSize = 12, Opacity = .72 });
+            metadata.Children.Add(new TextBlock { Text = subtitle, FontSize = 12, Opacity = .72 });
             line.Children.Add(metadata);
-            var item = new ListViewItem { Tag = device, Content = line, MinHeight = 42 };
-            AutomationProperties.SetName(item, device.Name);
-            var menu = new MenuFlyout();
-            var isHidden = hidden.Contains(device.Id);
-            var toggle = new MenuFlyoutItem { Text = isHidden ? "Unhide device" : "Hide device" };
-            toggle.Click += async (_, _) => await Try(async () =>
+            open.Content = line;
+            AutomationProperties.SetName(open, device.Name);
+            var captured = device;
+            open.Click += async (_, _) => await ToggleDevice(captured);
+            var more = new Button
             {
-                await backend.Call("set_device_hidden", new { identifier = device.Id, hidden = !isHidden });
+                Content = new FontIcon { Glyph = "\uE712", FontSize = 16 },
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+            };
+            AutomationProperties.SetName(more, "Advanced settings for " + device.Name);
+            ToolTipService.SetToolTip(more, "Advanced settings");
+            more.Click += async (_, _) => await OpenAdvanced(captured);
+            Grid.SetColumn(more, 1);
+            row.Children.Add(open);
+            row.Children.Add(more);
+            var card = new StackPanel();
+            card.Children.Add(row);
+            if (expanded && device.CanScreen)
+            {
+                var actions = new Grid { ColumnSpacing = 8, Padding = new Thickness(44, 0, 8, 8) };
+                actions.ColumnDefinitions.Add(new ColumnDefinition());
+                actions.ColumnDefinitions.Add(new ColumnDefinition());
+                var mirror = new Button { Content = "Mirror", HorizontalAlignment = HorizontalAlignment.Stretch, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+                var extend = new Button { Content = "Extend", HorizontalAlignment = HorizontalAlignment.Stretch };
+                mirror.IsEnabled = !sharing && !loadingOptions && !sending;
+                extend.IsEnabled = mirror.IsEnabled && displayDriver.Flag("available");
+                mirror.Click += async (_, _) => await StartShare(captured, false);
+                extend.Click += async (_, _) => await StartShare(captured, true);
+                Grid.SetColumn(extend, 1);
+                actions.Children.Add(mirror);
+                actions.Children.Add(extend);
+                mirrorButton = mirror;
+                extendButton = extend;
+                card.Children.Add(actions);
+                if (!displayDriver.Flag("available"))
+                    card.Children.Add(new TextBlock { Text = "Extend requires the virtual display driver.", Margin = new Thickness(44, 0, 8, 8), Opacity = .72, TextWrapping = TextWrapping.Wrap });
+            }
+            DeviceRows.Children.Add(card);
+        }
+        EmptyDevices.Visibility = DeviceRows.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyDevices.Text = refreshing ? "Looking for AirPlay devices…" : "No devices found. Refresh or add a device by address from the menu.";
+    }
+
+    private async Task ToggleDevice(Device device)
+    {
+        expandedId = expandedId == device.Id ? null : device.Id;
+        selected = expandedId is null ? null : device;
+        Notice.IsOpen = false;
+        RenderDevices();
+        if (expandedId == device.Id && device.CanScreen)
+        {
+            loadingOptions = true;
+            RenderStatus();
+            await Try(LoadSharingOptions);
+            loadingOptions = false;
+            RenderDevices();
+        }
+    }
+
+    private async Task OpenAdvanced(Device device)
+    {
+        selected = device;
+        Notice.IsOpen = false;
+        await Try(LoadSharingOptions);
+        PlayLink.Visibility = MediaUrl.Visibility = device.IsSpeaker ? Visibility.Collapsed : Visibility.Visible;
+        var panel = new StackPanel { Spacing = 12 };
+        var moved = new List<FrameworkElement>();
+        void Take(FrameworkElement element)
+        {
+            if (element.Parent is Panel parent) parent.Children.Remove(element);
+            panel.Children.Add(element);
+            moved.Add(element);
+        }
+        if (device.CanScreen)
+        {
+            Displays.Visibility = Displays.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            Take(Displays);
+            Take(Options);
+            Take(DriverHelp);
+        }
+        if (device.CanPlay)
+        {
+            Take(MediaUrl);
+            if (PlayLink.Parent is FrameworkElement playRow) Take(playRow);
+            if (PauseMedia.Parent is FrameworkElement playbackRow) Take(playbackRow);
+        }
+        var hiddenNow = prefs.Strings("hidden_devices").Contains(device.Id, StringComparer.OrdinalIgnoreCase);
+        var hide = new Button { Content = hiddenNow ? "Unhide device" : "Hide device", HorizontalAlignment = HorizontalAlignment.Left };
+        hide.Click += async (_, _) => await Try(async () =>
+        {
+            await backend.Call("set_device_hidden", new { identifier = device.Id, hidden = !hiddenNow });
+            prefs = await backend.Call("get_prefs");
+            RenderDevices();
+        });
+        panel.Children.Add(hide);
+        if (device.AddedHost is { } host)
+        {
+            var remove = new Button { Content = "Remove saved address", HorizontalAlignment = HorizontalAlignment.Left };
+            remove.Click += async (_, _) => await Try(async () =>
+            {
+                await backend.Call("added_device_remove", new { host });
                 prefs = await backend.Call("get_prefs");
+                expandedId = null;
                 RenderDevices();
             });
-            menu.Items.Add(toggle);
-            if (device.AddedHost is { } host)
-            {
-                var remove = new MenuFlyoutItem { Text = "Remove saved address" };
-                remove.Click += async (_, _) => await Try(async () =>
-                {
-                    await backend.Call("added_device_remove", new { host });
-                    prefs = await backend.Call("get_prefs");
-                    RenderDevices();
-                });
-                menu.Items.Add(remove);
-            }
-            item.ContextFlyout = menu;
-            Devices.Items.Add(item);
-            if (device.Id == previous) Devices.SelectedItem = item;
+            panel.Children.Add(remove);
         }
-        EmptyDevices.Visibility = Devices.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyDevices.Text = refreshing ? "Looking for AirPlay devices…" : "No devices found. Refresh or add a device by address from the menu.";
-        if (selected is null && choosingConnection) ShowConnectionPage(false, animate: false);
+        try
+        {
+            var dialog = MakeDialog(device.Name, new ScrollViewer { Content = panel, MaxHeight = 420 }, "Save");
+            if (await ShowDialog(dialog) == ContentDialogResult.Primary)
+                await Try(SaveAdvancedOptions);
+        }
+        finally
+        {
+            foreach (var element in moved)
+            {
+                if (element.Parent is Panel parent) parent.Children.Remove(element);
+                OptionStore.Children.Add(element);
+            }
+            RenderStatus();
+        }
     }
 
-    private async void DeviceChanged(object sender, SelectionChangedEventArgs args)
+    private async Task SaveAdvancedOptions()
     {
-        selected = (Devices.SelectedItem as ListViewItem)?.Tag as Device;
-        if (ContinueToConnection is null) return;
-        UpdateNavigation();
-        DeviceName.Text = selected?.Name ?? "Choose a device";
-        ScreenActions.Visibility = selected?.CanScreen == true ? Visibility.Visible : Visibility.Collapsed;
-        Media.Visibility = selected?.CanPlay == true ? Visibility.Visible : Visibility.Collapsed;
-        PlayLink.Visibility = MediaUrl.Visibility = selected?.IsSpeaker == true ? Visibility.Collapsed : Visibility.Visible;
-        RenderStatus();
-        if (choosingConnection && selected?.CanScreen == true)
-            await Try(LoadSharingOptions);
-    }
-
-    private async void ContinueClicked(object sender, RoutedEventArgs args)
-    {
-        if (selected is not { } device) return;
-        Notice.IsOpen = false;
-        loadingOptions = device.CanScreen;
-        ShowConnectionPage(true);
-        RenderStatus();
-        if (loadingOptions)
-            await Try(LoadSharingOptions);
-        loadingOptions = false;
-        RenderStatus();
-    }
-
-    private void BackClicked(object sender, RoutedEventArgs args)
-    {
-        Notice.IsOpen = false;
-        ShowConnectionPage(false);
-    }
-
-    private void UpdateNavigation()
-    {
-        DevicePage.Visibility = choosingConnection ? Visibility.Collapsed : Visibility.Visible;
-        ConnectionPage.Visibility = Back.Visibility = choosingConnection ? Visibility.Visible : Visibility.Collapsed;
-        HeaderIcon.Visibility = choosingConnection ? Visibility.Collapsed : Visibility.Visible;
-        ContinueToConnection.Visibility = !choosingConnection && selected is not null ? Visibility.Visible : Visibility.Collapsed;
-        ShareFooter.Visibility = choosingConnection && selected?.CanScreen == true ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void ShowConnectionPage(bool show, bool animate = true)
-    {
-        choosingConnection = show;
-        UpdateNavigation();
-        if (show) ConnectionPage.ChangeView(null, 0, null, disableAnimation: true);
-        if (!animate) return;
-        AnimatePage(show ? ConnectionPage : DevicePage, show ? 38 : -38);
-        DispatcherQueue.TryEnqueue(() => (show ? Back : ContinueToConnection).Focus(FocusState.Programmatic));
+        var oldOptions = prefs.Property("mirror");
+        prefs = await backend.Call("set_mirror_options", new
+        {
+            options = new
+            {
+                fps = Chosen(frameRate), bitrate_kbps = Chosen(bitrate), latency_ms = Chosen(latency),
+                hwaccel = Chosen(encoder), video_codec = oldOptions.Text("video_codec"),
+                virtual_resolution = oldOptions.Text("virtual_resolution"), show_cursor = pointer?.IsChecked,
+                audio = audio?.IsChecked,
+            }
+        });
     }
 
     private async Task LoadSharingOptions()
@@ -393,47 +472,33 @@ public sealed partial class MainWindow : Window
 
     private void RenderStatus()
     {
-        if (Share is null) return;
         RenderActiveSharing();
         var target = selected is null ? default : StatusFor(selected);
         var sending = IsSending(target);
-        var extend = ShareMode.SelectedIndex == 1;
-        var canUseMode = activeExtend is null || activeExtend == extend;
-        Share.IsEnabled = !sharing && !loadingOptions && !sending && canUseMode && (!extend || displayDriver.Flag("available"));
-        Share.Content = sharing ? "Connecting…" : "Connect";
-        ShareFooter.Visibility = choosingConnection && selected?.CanScreen == true && !sending ? Visibility.Visible : Visibility.Collapsed;
+        var canStart = !sharing && !loadingOptions && !sending && activeExtend is null;
+        if (mirrorButton is not null) mirrorButton.IsEnabled = canStart;
+        if (extendButton is not null) extendButton.IsEnabled = canStart && displayDriver.Flag("available");
         var isPlaying = selected is not null && mediaStatus.ContainsKey(selected.Id);
         StopMedia.Visibility = isPlaying ? Visibility.Visible : Visibility.Collapsed;
         PauseMedia.Visibility = isPlaying && selected?.IsSpeaker != true ? Visibility.Visible : Visibility.Collapsed;
         PauseMedia.Content = isPlaying && mediaStatus[selected!.Id] ? "Resume" : "Pause";
-        Displays.Visibility = !extend && Displays.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        if (resolution is not null)
-        {
-            resolution.Visibility = extend ? Visibility.Visible : Visibility.Collapsed;
-            resolution.IsEnabled = activeExtend != true;
-        }
+        Displays.Visibility = Displays.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (resolution is not null) resolution.IsEnabled = activeExtend != true;
         if (target.Text("message") is { Length: > 0 } message && target.Text("phase") == "error") ShowError(message);
     }
 
-    private async void ShareClicked(object sender, RoutedEventArgs args)
+    private async Task StartShare(Device device, bool extend)
     {
-        if (selected is not { } device || sharing) return;
+        if (sharing) return;
+        selected = device;
+        ShareMode.SelectedIndex = extend ? 1 : 0;
         sharing = true;
         Notice.IsOpen = false;
         RenderStatus();
         await Try(async () =>
         {
-            var extend = ShareMode.SelectedIndex == 1;
+            await SaveAdvancedOptions();
             var size = Chosen(resolution) as string ?? "1920x1080";
-            var oldOptions = prefs.Property("mirror");
-            var options = new
-            {
-                fps = Chosen(frameRate), bitrate_kbps = Chosen(bitrate), latency_ms = Chosen(latency),
-                hwaccel = Chosen(encoder), video_codec = oldOptions.Text("video_codec"),
-                virtual_resolution = oldOptions.Text("virtual_resolution"), show_cursor = pointer?.IsChecked,
-                audio = audio?.IsChecked,
-            };
-            prefs = await backend.Call("set_mirror_options", new { options });
             var revision = mirrorRevision;
             var snapshot = await backend.Call("mirror_start", new
             {
@@ -445,7 +510,7 @@ public sealed partial class MainWindow : Window
             activeExtend = targets.Items().Any(IsSending) ? extend : null;
         });
         sharing = false;
-        RenderStatus();
+        RenderDevices();
     }
 
     private async Task StopScreenSharing(string address)
@@ -460,7 +525,7 @@ public sealed partial class MainWindow : Window
             if (mirrorRevision == revision) targets = snapshot.Property("targets");
             if (!targets.Items().Any(IsSending)) activeExtend = null;
             RenderStatus();
-            if (choosingConnection && selected?.CanScreen == true) await LoadSharingOptions();
+            if (expandedId is not null) await LoadSharingOptions();
         });
         stoppingScreens.Remove(address);
         RenderStatus();
@@ -653,15 +718,6 @@ public sealed partial class MainWindow : Window
             dialogOpen = false;
             DispatcherQueue.TryEnqueue(() => _ = PromptForScreenCode());
         }
-    }
-
-    private void AdvancedExpanding(Expander sender, ExpanderExpandingEventArgs args)
-    {
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            var firstOption = ShareMode.SelectedIndex == 1 ? resolution : frameRate;
-            firstOption?.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.3 });
-        });
     }
 
     private void ModeChanged(object sender, SelectionChangedEventArgs args) => RenderStatus();

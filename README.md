@@ -4,9 +4,11 @@ Display Cast sends a Windows screen or media to AirPlay devices from the system 
 
 ## Send a screen
 
-1. Click the Display Cast icon in the Windows notification area and choose a device. Click outside the flyout or press **Esc** to dismiss it.
-2. Select a device and choose **Connect**. Choose **Mirror** to share an existing display or **Extend** to create a second desktop for the TV.
-3. Choose **Connect** again to start sharing. Pairing prompts appear when the target requires a code.
+1. Click the Display Cast icon in the Windows notification area, or press **Win+K**. Click outside the flyout or press **Esc** to dismiss it.
+2. Click a device. **Mirror** and **Extend** appear under that device. **Mirror** shares an existing display. **Extend** creates a second desktop for the TV.
+3. Choose **...** beside a device for resolution, quality, sound, and media playback. Pairing prompts appear when the target requires a code.
+
+Display Cast installs for the current user and checks [GitHub releases](https://github.com/tinkervalley/display-cast/releases) for a newer version. Installing an update does not ask for administrator approval. The first install still asks once, and only then, if the virtual display driver is not already on the computer.
 
 ## Add a virtual display
 
@@ -51,7 +53,7 @@ Use Windows x64 with Rust, Node, Go 1.27.3 or later, Python, .NET 10, and MSYS2 
 1. Run `npm ci` from the repository root. Create `sender/.venv` with Python, install `sender/requirements-bootstrap.txt`, `sender/requirements.txt`, and `sender/requirements-build.txt` into it, then run `npm run build-sender`.
 2. Create `engine/runtime/bin` and build the mirror sender with `go build -trimpath -o engine/runtime/bin/open-airplay-sender.exe ./cmd/open-airplay`.
 3. From MSYS2 UCRT64, run `bash engine/stage-mirror-sender.sh` to stage FFmpeg and its dependencies.
-4. In PowerShell, run `./engine/stage-virtual-display.ps1` to stage the signed driver, then run `npm run build`. This publishes the native WinUI 3 panel and its Windows App SDK runtime into the bundle. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis`.
+4. In PowerShell, run `./engine/stage-virtual-display.ps1` to stage the signed driver, then run `npm run build`. This publishes the native WinUI 3 panel and its Windows App SDK runtime into the bundle. The NSIS installer is placed under `src-tauri/target/release/bundle/nsis` and installs for the current user.
 
 ## Credits and license
 

@@ -16,6 +16,7 @@ pub mod sender;
 pub mod speakers;
 pub mod status;
 pub mod supervisor;
+mod update;
 mod virtual_display;
 #[cfg(windows)]
 mod native_ui;
@@ -970,9 +971,11 @@ fn spawn_foreground_watch(app: AppHandle) {
     use std::sync::OnceLock;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, GetClassNameW, GetMessageW, GetWindowThreadProcessId, TranslateMessage, EVENT_SYSTEM_FOREGROUND, MSG,
-        WINEVENT_OUTOFCONTEXT,
+        CallNextHookEx, DispatchMessageW, GetClassNameW, GetMessageW, GetWindowThreadProcessId, SetWindowsHookExW,
+        TranslateMessage, EVENT_SYSTEM_FOREGROUND, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WM_KEYDOWN,
+        WM_SYSKEYDOWN,
     };
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -997,13 +1000,32 @@ fn spawn_foreground_watch(app: AppHandle) {
         }
     }
 
+    unsafe extern "system" fn on_cast_key(code: i32, wparam: usize, lparam: isize) -> isize {
+        if code == 0 {
+            let info = &*(lparam as *const KBDLLHOOKSTRUCT);
+            let pressed = wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize;
+            let down = |key: u16| (GetAsyncKeyState(key as i32) as u16) & 0x8000 != 0;
+            if pressed && is_cast_shortcut(info.vkCode, down(VK_LWIN) || down(VK_RWIN), down(VK_CONTROL), down(VK_MENU), down(VK_SHIFT)) {
+                if let Some(app) = APP.get() {
+                    let app = app.clone();
+                    let _ = app.run_on_main_thread(move || show_panel(&app));
+                }
+                return 1;
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
+
     let _ = APP.set(app);
     std::thread::spawn(|| unsafe {
         // Out-of-context hooks call back on this thread, which must pump messages.
         let hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, std::ptr::null_mut(), Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
         if hook.is_null() {
             eprintln!("open-airplay: could not watch the foreground window; the panel won't close by itself");
-            return;
+        }
+        // Win+K is the Windows Cast shortcut. A low-level hook can take it before that flyout opens.
+        if SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_cast_key), std::ptr::null_mut(), 0).is_null() {
+            eprintln!("Display Cast could not listen for Win+K.");
         }
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -1011,6 +1033,10 @@ fn spawn_foreground_watch(app: AppHandle) {
             DispatchMessageW(&msg);
         }
     });
+}
+
+fn is_cast_shortcut(key: u32, win: bool, control: bool, alt: bool, shift: bool) -> bool {
+    key == u32::from(b'K') && win && !control && !alt && !shift
 }
 
 #[cfg(not(windows))]
@@ -1163,6 +1189,20 @@ pub fn run() {
             native_ui::NativeUi::listen(app.handle());
             spawn_network_watcher(app.handle().clone());
             spawn_foreground_watch(app.handle().clone());
+            #[cfg(windows)]
+            {
+                let app = app.handle().clone();
+                std::thread::spawn(move || {
+                    if the_mirror(&app).ok().is_some_and(|mirror| mirror.snapshot().is_sending()) {
+                        return;
+                    }
+                    match update::install_if_newer() {
+                        Ok(true) => app.exit(0),
+                        Ok(false) => {}
+                        Err(error) => eprintln!("Display Cast update: {error}"),
+                    }
+                });
+            }
 
             if show_on_launch {
                 let handle = app.handle().clone();
@@ -1203,6 +1243,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn win_k_opens_display_cast_without_other_modifiers() {
+        assert!(is_cast_shortcut(u32::from(b'K'), true, false, false, false));
+        assert!(!is_cast_shortcut(u32::from(b'K'), false, false, false, false));
+        assert!(!is_cast_shortcut(u32::from(b'K'), true, true, false, false));
+        assert!(!is_cast_shortcut(u32::from(b'C'), true, false, false, false));
+    }
 
     #[test]
     fn the_tray_offers_stop_sending_while_sending() {

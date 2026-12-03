@@ -131,8 +131,7 @@ public sealed partial class MainWindow
         openingSlide?.Stop();
         pageSlide?.Stop();
         AppWindow.Hide();
-        ShowConnectionPage(false, animate: false);
-        Devices.SelectedIndex = -1;
+        expandedId = null;
     }
 
     private void DismissFlyout(bool dismissed)
