@@ -55,6 +55,31 @@ enum Edge {
     Below,
 }
 
+/// Windows keeps a virtual monitor in Display Settings while its adapter is
+/// running, even after the monitor is removed from the desktop.
+fn virtual_monitor_listed(adapter_started: bool, enumerated: bool) -> bool {
+    adapter_started || enumerated
+}
+
+/// `enable` starts a stopped adapter. `restart` recovers one that is already
+/// running but has not exposed a monitor. `disable` takes it out of Display
+/// Settings. `None` means the adapter is already in the requested state.
+fn adapter_state_request(started: bool, enumerated: bool, enable: bool) -> Option<&'static str> {
+    if enable {
+        if started && enumerated {
+            None
+        } else if started {
+            Some("restart")
+        } else {
+            Some("enable")
+        }
+    } else if virtual_monitor_listed(started, enumerated) {
+        Some("disable")
+    } else {
+        None
+    }
+}
+
 #[cfg(any(windows, test))]
 mod layout {
     use super::{Edge, Placement};
@@ -124,10 +149,16 @@ pub mod windows {
     use std::ptr::{null, null_mut};
     use std::time::{Duration, Instant};
 
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+
+    use windows_sys::core::GUID;
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-        SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList, SetupDiGetDeviceInterfaceDetailW,
-        SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDeviceInterfaceW, HDEVINFO, SPDRP_HARDWAREID,
-        SP_DEVICE_INTERFACE_DATA, SP_DEVINFO_DATA,
+        CM_Disable_DevNode, CM_Enable_DevNode, CM_Get_DevNode_Status, SetupDiCreateDeviceInfoList,
+        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
+        SetupDiGetDeviceInterfaceDetailW, SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDeviceInterfaceW,
+        CR_SUCCESS, DN_STARTED, HDEVINFO, SPDRP_HARDWAREID, SP_DEVICE_INTERFACE_DATA,
+        SP_DEVINFO_DATA,
     };
     use windows_sys::Win32::Devices::Display::{
         DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
@@ -141,18 +172,20 @@ pub mod windows {
         QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, QDC_VIRTUAL_MODE_AWARE, SDC_APPLY, SDC_SAVE_TO_DATABASE,
         SDC_USE_SUPPLIED_DISPLAY_CONFIG, SDC_VIRTUAL_MODE_AWARE,
     };
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, INVALID_HANDLE_VALUE, LUID, POINTL};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE, LUID, POINTL};
     use windows_sys::Win32::Graphics::Gdi::{
         ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, CDS_NORESET,
         CDS_UPDATEREGISTRY, DEVMODEW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP,
         DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAYCONFIG_PATH_ACTIVE, DISPLAYCONFIG_PATH_MODE_IDX_INVALID,
         DISP_CHANGE_SUCCESSFUL, DM_POSITION, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
     };
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use windows_sys::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
 
-    use super::{layout::{self, Monitor, Rect}, Placement};
+    use super::{adapter_state_request, layout::{self, Monitor, Rect}, Placement};
 
     const VIRTUAL_ADAPTER_HARDWARE_ID: &str = r"root\mttvdd";
 
@@ -188,7 +221,8 @@ pub mod windows {
     }
 
     pub fn available() -> bool {
-        virtual_devices().next().is_some()
+        // The idle adapter is disabled, so Windows does not enumerate its monitor.
+        installed_by_deskcast() || virtual_devices().next().is_some()
     }
 
     fn installed_by_deskcast() -> bool {
@@ -233,7 +267,7 @@ pub mod windows {
         let mut inactive_since = None;
         loop {
             match park_once(wait_for_driver) {
-                Ok(_) if !wait_for_driver => return Ok("Verified the virtual display is disconnected."),
+                Ok(_) if !wait_for_driver => return Ok("The virtual monitor is absent from Windows display settings."),
                 Ok(disconnected) => {
                     let now = Instant::now();
                     if disconnected {
@@ -241,10 +275,10 @@ pub mod windows {
                     }
                     let start = inactive_since.get_or_insert(now);
                     if now.duration_since(*start) >= PARK_STABILITY_TIME {
-                        return Ok("Verified the virtual display is disconnected.");
+                        return Ok("The virtual monitor is absent from Windows display settings.");
                     }
                     if now >= deadline {
-                        return Err("Windows did not keep the virtual display disconnected.".into());
+                        return Err("Windows display settings still lists the virtual monitor.".into());
                     }
                 }
                 Err(error) if !wait_for_driver || Instant::now() >= deadline => return Err(error),
@@ -439,68 +473,218 @@ pub mod windows {
             && output.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0)
     }
 
-    const ACTIVE_PATH_FLAGS: u32 = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE;
+    const DISPLAY_CLASS: GUID = GUID {
+        data1: 0x4D36_E968,
+        data2: 0xE325,
+        data3: 0x11CE,
+        data4: [0xBF, 0xC1, 0x08, 0x00, 0x2B, 0xE1, 0x03, 0x18],
+    };
+    const TASK_NAME: &str = "Display Cast Virtual Display";
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    /// CM_DISABLE_UI_NOT_OK. Do not ask the signed-in user to approve the change.
+    const DISABLE_QUIETLY: u32 = 4;
 
-    fn desktop_without_virtual_paths(
-        paths: &[DISPLAYCONFIG_PATH_INFO],
-        devices: &[DISPLAY_DEVICEW],
-    ) -> Vec<DISPLAYCONFIG_PATH_INFO> {
-        let mut adapters = HashMap::new();
-        let monitors: Vec<_> = devices.iter().filter_map(monitor_id).collect();
-        paths.iter().copied().filter(|path| {
-            let id = path.targetInfo.adapterId;
-            let virtual_adapter = *adapters.entry((id.HighPart, id.LowPart))
-                .or_insert_with(|| is_virtual_adapter(id));
-            if virtual_adapter {
+    struct AdapterState {
+        nodes: Vec<u32>,
+        started: bool,
+        enumerated: bool,
+    }
+
+    fn hardware_ids(device: &SP_DEVINFO_DATA, set: HDEVINFO) -> Option<Vec<String>> {
+        let mut ids = [0u16; 512];
+        let ok = unsafe {
+            SetupDiGetDeviceRegistryPropertyW(set, device, SPDRP_HARDWAREID, null_mut(),
+                ids.as_mut_ptr().cast(), std::mem::size_of_val(&ids) as u32, null_mut())
+        };
+        (ok != 0).then(|| {
+            ids.split(|ch| *ch == 0).take_while(|id| !id.is_empty()).map(|id| text(id)).collect()
+        })
+    }
+
+    fn our_devnodes() -> Result<Vec<u32>, String> {
+        let set = unsafe { SetupDiGetClassDevsW(&DISPLAY_CLASS, null(), null_mut(), 0) };
+        if set == INVALID_HANDLE_VALUE as HDEVINFO {
+            return Err(format!("Windows could not list display adapters: {}", std::io::Error::last_os_error()));
+        }
+        let devices = DeviceInfoSet(set);
+        let mut nodes = Vec::new();
+        for index in 0.. {
+            let mut device = SP_DEVINFO_DATA {
+                cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            };
+            if unsafe { SetupDiEnumDeviceInfo(devices.0, index, &mut device) } == 0 {
+                break;
+            }
+            let ids = hardware_ids(&device, devices.0).unwrap_or_default();
+            if ids.iter().any(|id| id.eq_ignore_ascii_case(VIRTUAL_ADAPTER_HARDWARE_ID)) {
+                nodes.push(device.DevInst);
+            }
+        }
+        Ok(nodes)
+    }
+
+    fn devnode_started(devinst: u32) -> Result<bool, String> {
+        let (mut status, mut problem) = (0u32, 0u32);
+        let code = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, devinst, 0) };
+        if code != CR_SUCCESS {
+            return Err(format!("Windows could not read the virtual display adapter (code {code})."));
+        }
+        Ok((status & DN_STARTED) != 0)
+    }
+
+    fn adapter_state() -> Result<AdapterState, String> {
+        let nodes = our_devnodes()?;
+        let mut started = false;
+        for node in &nodes {
+            if devnode_started(*node)? {
+                started = true;
+                break;
+            }
+        }
+        Ok(AdapterState { nodes, started, enumerated: virtual_devices().next().is_some() })
+    }
+
+    fn is_elevated() -> bool {
+        unsafe {
+            let mut token: HANDLE = null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
                 return false;
             }
-            // A clone group shares a source name. In that case only a positive
-            // virtual adapter match above is enough to remove a path.
-            let unique_source = paths.iter().filter(|other| same_source(path, other)).count() == 1;
-            !unique_source
-                || (!target_monitor_id(path).is_some_and(|id| monitors.contains(&id))
-                    && !source_name(path).is_ok_and(|name| devices.iter().any(|device| device.DeviceName == name)))
-        }).collect()
+            let mut elevation = TOKEN_ELEVATION::default();
+            let mut size = 0;
+            let ok = GetTokenInformation(token, TokenElevation, &mut elevation as *mut _ as *mut _,
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut size);
+            CloseHandle(token);
+            ok != 0 && elevation.TokenIsElevated != 0
+        }
+    }
+
+    fn apply_devnode(devinst: u32, request: &str) -> Result<(), u32> {
+        let code = unsafe {
+            match request {
+                "disable" => CM_Disable_DevNode(devinst, DISABLE_QUIETLY),
+                "enable" => CM_Enable_DevNode(devinst, 0),
+                "restart" => {
+                    let disabled = CM_Disable_DevNode(devinst, DISABLE_QUIETLY);
+                    if disabled == CR_SUCCESS { CM_Enable_DevNode(devinst, 0) } else { disabled }
+                }
+                _ => CR_SUCCESS,
+            }
+        };
+        if code == CR_SUCCESS { Ok(()) } else { Err(code) }
+    }
+
+    fn request_through_task(request: &str) -> Result<(), String> {
+        let dir = std::env::var("ProgramData").map_err(|_| "Windows did not provide a ProgramData folder.".to_string())?;
+        let path = std::path::PathBuf::from(dir).join("DeskCast").join("virtual-display-request.txt");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| format!("Could not prepare the virtual display request ({error})."))?;
+        }
+        let mut file = std::fs::File::create(&path).map_err(|error| {
+            format!("Could not request a virtual display change ({error}). Reinstall Display Cast.")
+        })?;
+        write!(file, "{request}").map_err(|error| format!("Could not request a virtual display change ({error})."))?;
+        file.sync_all().ok();
+        let output = std::process::Command::new("schtasks")
+            .args(["/Run", "/TN", TASK_NAME])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|error| format!("Could not start the virtual display helper ({error})."))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let detail = String::from_utf8_lossy(&output.stderr);
+        let detail = detail.trim();
+        Err(format!("Could not start the virtual display helper. {detail} Reinstall Display Cast if this continues."))
+    }
+
+    fn apply_request(nodes: &[u32], request: &str) -> Result<(), String> {
+        if is_elevated() {
+            for node in nodes {
+                apply_devnode(*node, request).map_err(|code| {
+                    format!("Windows could not {request} the virtual display adapter (code {code}).")
+                })?;
+            }
+            return Ok(());
+        }
+        // A standard user cannot enable or disable a device. The installer
+        // registers a system task that performs this one action.
+        request_through_task(request)
+    }
+
+    fn wait_for_adapter(enable: bool, timeout: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let state = adapter_state()?;
+            let ready = if enable {
+                state.started && state.enumerated
+            } else {
+                adapter_state_request(state.started, state.enumerated, false).is_none()
+            };
+            if ready {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(if enable {
+                    "Windows did not show the virtual monitor after enabling its display adapter.".into()
+                } else {
+                    "Windows display settings still lists the virtual monitor.".into()
+                });
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    fn change_managed_adapter(enable: bool) -> Result<bool, String> {
+        let state = adapter_state()?;
+        if state.nodes.is_empty() {
+            return Err("Display Cast could not find its virtual display adapter.".into());
+        }
+        let Some(request) = adapter_state_request(state.started, state.enumerated, enable) else {
+            return Ok(false);
+        };
+        if !enable {
+            for device in virtual_devices() {
+                if device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 {
+                    return Err("Set a physical monitor as your main display before disconnecting the virtual display.".into());
+                }
+            }
+            for device in virtual_devices() {
+                if device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0 {
+                    let _ = detach(&device.DeviceName);
+                }
+            }
+        }
+        apply_request(&state.nodes, request)?;
+        wait_for_adapter(enable, if enable { Duration::from_secs(12) } else { Duration::from_secs(8) })?;
+        Ok(true)
+    }
+
+    fn publish_managed_adapter() -> Result<(), String> {
+        if installed_by_deskcast() {
+            change_managed_adapter(true)?;
+        }
+        Ok(())
     }
 
     fn park_once(wait_for_driver: bool) -> Result<bool, String> {
-        let devices: Vec<_> = virtual_devices().collect();
-        let (paths, modes) = display_config(ACTIVE_PATH_FLAGS)?;
-        let retained = desktop_without_virtual_paths(&paths, &devices);
-        let mut attached = devices.iter().filter(|device| device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0);
-        if retained.len() == paths.len() && attached.clone().next().is_none() {
-            if wait_for_driver && devices.is_empty() {
+        if !installed_by_deskcast() {
+            return Ok(false);
+        }
+        let state = adapter_state()?;
+        if state.nodes.is_empty() {
+            if wait_for_driver && !state.enumerated {
                 return Err("Windows has not exposed the installed virtual display yet.".into());
             }
             return Ok(false);
         }
-        if retained.is_empty() || attached.clone().any(|device| device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0) {
-            return Err("Set a physical monitor as your main display before disconnecting the virtual display.".into());
+        if adapter_state_request(state.started, state.enumerated, false).is_none() {
+            return Ok(false);
         }
-
-        // Prefer changing the active paths. The legacy detach writes a zero
-        // display mode to the registry, which some drivers cannot reactivate.
-        let path_error = if retained.len() < paths.len() {
-            set_display_config(&retained, &modes, SDC_SAVE_TO_DATABASE | SDC_VIRTUAL_MODE_AWARE).err()
-        } else {
-            None
-        };
-        if path_error.is_some() || retained.len() == paths.len() {
-            for device in attached.by_ref() {
-                detach(&device.DeviceName)?;
-            }
-        }
-        let (active, _) = display_config(ACTIVE_PATH_FLAGS)?;
-        let devices: Vec<_> = virtual_devices().collect();
-        if desktop_without_virtual_paths(&active, &devices).len() != active.len()
-            || devices.iter().any(|device| device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0)
-        {
-            return Err(match path_error {
-                Some(code) => format!("Windows kept a virtual monitor attached after rejecting the display configuration (code {code})."),
-                None => "Windows still reports the virtual monitor as active after disconnecting it.".into(),
-            });
-        }
-        Ok(true)
+        // Removing the monitor from the desktop leaves it listed in Display
+        // Settings. Disabling the adapter is what removes that entry.
+        change_managed_adapter(false)
     }
 
     fn attach_with_display_config(device: &DISPLAY_DEVICEW, mode: &DEVMODEW) -> Result<[u16; 32], String> {
@@ -623,6 +807,7 @@ pub mod windows {
 
     impl Display {
         pub fn create(width: u32, height: u32, placement: Option<&Placement>) -> Result<Self, String> {
+            publish_managed_adapter()?;
             let device = virtual_devices().next().ok_or("The virtual display driver is unavailable.")?;
             if device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 {
                 return Err("Set a physical monitor as your main display first.".into());
@@ -766,5 +951,24 @@ mod tests {
         let moved = remember(&monitors, rect(0, -720, 1280, 720));
         let observed = Profile { resolution: (1280, 720), placement: moved.clone() };
         assert_eq!(observed.after_session((1280, 720), fallback.as_ref(), Some(&saved)).placement, moved);
+    }
+
+    #[test]
+    fn an_idle_adapter_stays_listed_until_it_is_disabled() {
+        assert!(virtual_monitor_listed(true, true));
+        assert!(virtual_monitor_listed(true, false));
+        assert!(virtual_monitor_listed(false, true));
+        assert!(!virtual_monitor_listed(false, false));
+        assert_eq!(adapter_state_request(true, true, false), Some("disable"));
+        assert_eq!(adapter_state_request(true, false, false), Some("disable"));
+        assert_eq!(adapter_state_request(false, true, false), Some("disable"));
+        assert_eq!(adapter_state_request(false, false, false), None);
+    }
+
+    #[test]
+    fn extend_enables_a_stopped_adapter_and_restarts_one_with_no_monitor() {
+        assert_eq!(adapter_state_request(false, false, true), Some("enable"));
+        assert_eq!(adapter_state_request(true, false, true), Some("restart"));
+        assert_eq!(adapter_state_request(true, true, true), None);
     }
 }

@@ -852,7 +852,7 @@ fn check_idle_display(app: &AppHandle, last_error: &mut Option<String>) {
     match result {
         Ok(disconnected) => {
             if disconnected {
-                virtual_display_log_line(app, "Disconnected a virtual monitor Windows reattached while idle.");
+                virtual_display_log_line(app, "Removed a virtual monitor Windows showed while idle.");
             }
             *last_error = None;
         }

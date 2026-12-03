@@ -14,9 +14,11 @@ The Windows installer bundles the code-signed x64 [Virtual Display Driver](https
 
 For unattended installs with `/S`, approve the driver signing certificate in the computer's **Trusted Publishers** store through Group Policy before running setup.
 
-Windows may briefly show the virtual monitor while the driver starts. Setup waits for Windows to expose the monitor, then disconnects it from the desktop. If setup runs as SYSTEM through Group Policy, Display Cast disconnects the monitor when it starts in a Windows desktop session. The tray app checks for the monitor again while idle, including after Windows wakes. The driver stays visible in Device Manager. Setup records its result in `virtual-display-install.log` in the installation folder. The app records cleanup errors in `%LOCALAPPDATA%\deskcast\logs\virtual-display.log`.
+Windows may briefly show the virtual monitor while the driver starts. Setup then disables that adapter, so Windows Display Settings does not keep an extra monitor while you are not using Extend. If setup runs as SYSTEM through Group Policy, Display Cast hides the monitor when it starts in a Windows desktop session. The tray app checks again while idle, including after Windows wakes. The adapter stays listed in Device Manager. Setup records its result in `virtual-display-install.log` in the installation folder. The app records cleanup errors in `%LOCALAPPDATA%\deskcast\logs\virtual-display.log`.
 
-**Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. Display Cast disconnects its bundled virtual display when the last Extend stream stops. The driver stays installed.
+The installer registers a per-machine task named **Display Cast Virtual Display**. The tray app uses it to turn the adapter on for Extend and off again afterward without an administrator prompt. The task only enables, disables, or restarts Display Cast's own virtual display adapter.
+
+**Extend** defaults to **1920 × 1080**. Open **Advanced** to choose another resolution or change the stream settings. When the TV is connected, drag a window onto the extended desktop. Stop sharing before changing the resolution. Display Cast removes its bundled virtual monitor from Windows display settings when the last Extend stream stops. The driver stays installed.
 
 To remember where the extended desktop goes, move the virtual display in **Windows Settings → System → Display** while sharing, apply the arrangement, and stop sharing. Display Cast saves the placement and resolution for that TV in your Windows profile. If the physical monitor you arranged it beside is unavailable, the virtual display starts to the right of your current screens. TVs connected to the same Extend session share one virtual display, with the layout saved for the TV that started the session.
 
@@ -38,7 +40,7 @@ To provision this setting, set the top-level `visible_devices` array in each use
 
 ## Build the Windows installer
 
-The [Windows installer workflow](https://github.com/tinkervalley/display-cast/actions/workflows/build-installer.yml) runs on pushes to `main` and can also be started with **Run workflow**. Download **Display-Cast-Windows-x64** from the completed run's **Artifacts** section for the NSIS installer and its SHA-256 checksum.
+The [CI workflow](https://github.com/tinkervalley/display-cast/actions/workflows/ci.yml) builds the Windows installer on pushes to `main`, on version tags, and when started with **Run workflow**. Download **Display-Cast-Windows-x64** from the completed run's **Artifacts** section for the NSIS installer and its SHA-256 checksum.
 
 To publish a release, push a version tag from the current `main` commit. Tags such as `v1.0` and `v1.0.1` set the installer version. GitHub publishes the Windows setup and its SHA-256 checksum to [Releases](https://github.com/tinkervalley/display-cast/releases) after the Windows checks pass.
 

@@ -99,6 +99,11 @@ Var OapUpgrade
   nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process deskcast,DeskCast.Panel,open-airplay-sender,ffmpeg,oap-sender -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\*' } | Stop-Process -Force"`
   Pop $0
   Delete "$INSTDIR\virtual-display-install.log"
+  ${If} $UpdateMode <> 1
+  ${AndIf} $OapUpgrade <> 1
+    nsExec::Exec 'schtasks /Delete /TN "Display Cast Virtual Display" /F'
+    Pop $0
+  ${EndIf}
   nsExec::Exec 'netsh advfirewall firewall delete rule name="${OAP_FW_SENDER_RULE}"'
   Pop $0
   ; The uninstaller's "Also delete my settings and saved pairings" box (Tauri's delete-app-data box, worded in

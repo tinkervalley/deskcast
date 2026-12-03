@@ -30,18 +30,31 @@ $configFolder = Get-ItemPropertyValue -LiteralPath $configKey -Name VDDPATH -Err
 $managedFolder = Join-Path $env:ProgramFiles 'DeskCast Virtual Display'
 $existing = Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Display'" |
     Where-Object { $_.HardwareID -contains $hardwareId } | Select-Object -First 1
-if ($existing -and $existing.ConfigManagerErrorCode -eq 0) {
+function Register-DisplayCastHelper {
+    $helper = Join-Path (Split-Path -Parent $PSCommandPath) 'set-virtual-display-state.ps1'
+    if (-not (Test-Path -LiteralPath $helper)) {
+        throw "Display Cast could not find $helper."
+    }
+    $requestDir = Join-Path $env:ProgramData 'DeskCast'
+    New-Item -ItemType Directory -Force -Path $requestDir | Out-Null
+    $acl = Get-Acl -LiteralPath $requestDir
+    $users = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+        $users, 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+    $acl.SetAccessRule($rule)
+    Set-Acl -LiteralPath $requestDir -AclObject $acl
+
+    $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$helper`""
+    $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances Queue -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+    Register-ScheduledTask -TaskName 'Display Cast Virtual Display' -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+    Write-Output 'Registered the Display Cast virtual display helper.'
+}
+
+# A disabled adapter is the idle state, so an upgrade must not treat it as a missing driver.
+if ($existing -and ($existing.ConfigManagerErrorCode -eq 0 -or $configFolder -eq $managedFolder)) {
     if ($configFolder -eq $managedFolder) {
-        # An older build may have left the device started with no usable monitor path.
-        # Restart our adapter so it announces the monitor again before setup disconnects it.
-        & "$env:WINDIR\System32\pnputil.exe" /restart-device $existing.PNPDeviceID
-        $restartCode = $LASTEXITCODE
-        if ($restartCode -eq 3010) { exit 3010 }
-        if ($restartCode -eq 0) {
-            Write-Output 'Restarted the Display Cast virtual display adapter.'
-        } else {
-            Write-Output "Could not restart the Display Cast virtual display adapter (code $restartCode). Continuing with idle cleanup."
-        }
+        Register-DisplayCastHelper
     } else {
         Write-Output 'Using the existing MttVDD device managed outside Display Cast.'
     }
@@ -149,5 +162,8 @@ public static class DeskCastDriverSetup {
 if ([DeskCastDriverSetup]::Install($hardwareId, $inf, -not $existing, $SilentInstall.IsPresent)) {
     Write-Output 'Restart Windows to finish installing the virtual display driver.'
     exit 3010
+}
+if ((Get-ItemPropertyValue -LiteralPath $configKey -Name VDDPATH -ErrorAction SilentlyContinue) -eq $managedFolder) {
+    Register-DisplayCastHelper
 }
 Write-Output 'Installed the MttVDD virtual display driver.'
