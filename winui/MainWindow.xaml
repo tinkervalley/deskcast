@@ -17,7 +17,10 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <FontIcon x:Name="HeaderIcon" Glyph="&#xE7F4;" FontSize="18" />
+            <Button Click="CloseClicked" AutomationProperties.Name="Close" ToolTipService.ToolTip="Close"
+                Background="Transparent" BorderThickness="0" Padding="4">
+                <FontIcon Glyph="&#xE711;" FontSize="12" />
+            </Button>
             <TextBlock Grid.Column="1" Text="Display Cast" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
             <ProgressRing x:Name="Scanning" Grid.Column="2" Width="16" Height="16" IsActive="False" AutomationProperties.Name="Finding AirPlay devices" />
             <Button Grid.Column="3" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">

@@ -81,6 +81,8 @@ public sealed partial class MainWindow : Window
         catch (Exception error) { ShowError(error.Message); }
     }
 
+    private void CloseClicked(object sender, RoutedEventArgs args) => DismissFlyout(dismissed: false);
+
     private async Task ReportHidden(bool dismissed)
     {
         try { await backend.Call("panel_hidden", new { dismissed }); }
